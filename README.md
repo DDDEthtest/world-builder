@@ -13,7 +13,7 @@ Isometric prompt-builder pilot: private 50×50 plots, gallery + Gemini generatio
 - Fastify + SQLite API (`apps/api`) — transitional offline demo; Supabase-shaped schema in `supabase/migrations`
 - Shared grid math / pathfinding (`packages/shared`)
 - Firebase skeleton (`firebase/`) — rules, indexes, Functions stub, emulators
-- CI: `.github/workflows/deploy-firebase.yml` deploys rules/indexes/functions (`develop`→dev, `main`→prod when configured)
+- CI: `.github/workflows/deploy-firebase.yml` deploys rules/indexes/functions/**hosting** (`develop`→dev, `main`→prod when configured)
 
 ## Localhost modes
 
@@ -45,11 +45,18 @@ firebase emulators:start --config firebase/firebase.json
 Emulator UI: http://localhost:4000 (Auth 9099, Firestore 8080, Functions 5001).  
 Client wiring to Auth/Firestore emulators and seed scripts land in a later slice. Until then, keep using the SQLite demo for playtests.
 
-### 3. Remote dev cloud (CI)
+### 3. Remote dev cloud (CI + Hosting)
 
-Do **not** deploy from a laptop. GitHub Actions deploys rules/indexes/functions to `world-builder-dd285` via **Actions → Deploy Firebase → Run workflow** with environment `dev`.
+Do **not** deploy from a laptop. GitHub Actions deploys rules, indexes, Functions, and the Vite web build (Hosting) to `world-builder-dd285` via **Actions → Deploy Firebase → Run workflow** with environment `dev`.
 
-Push to `develop` (paths under `firebase/**`) also deploys to **dev**. Push to `main` targets **prod** only when `FIREBASE_PROJECT_ID_PROD` is set; otherwise that job no-ops.
+After a successful **dev** deploy, the static site is at:
+
+- https://world-builder-dd285.web.app
+- https://world-builder-dd285.firebaseapp.com
+
+**Caveat:** Hosting serves the Pixi client only. API/sign-in still expect the local Fastify+SQLite server (`localhost:8787` via Vite proxy in dev). Remote play against Firebase Auth/Functions is a later cutover — use localhost for a full demo today.
+
+Push to `develop` (paths under `firebase/**` or `apps/web/**`) also deploys to **dev**. Push to `main` targets **prod** only when `FIREBASE_PROJECT_ID_PROD` is set; otherwise that job no-ops.
 
 ## Branches
 
@@ -63,7 +70,7 @@ Push to `develop` (paths under `firebase/**`) also deploys to **dev**. Push to `
 ```
 firebase/
   .firebaserc              # default/dev → world-builder-dd285
-  firebase.json            # firestore, functions, hosting stub, emulators
+  firebase.json            # firestore, functions, hosting (apps/web/dist), emulators
   firestore.rules          # deny-all client stub
   firestore.indexes.json
   functions/               # TypeScript Node 22 stub (ping)
@@ -85,7 +92,8 @@ Never commit the service account or paste it into chat.
 
 1. Add `FIREBASE_PROJECT_ID_PROD` when a prod Firebase project exists.
 2. Optionally create a dedicated CI service account (least privilege) and rotate the key generated from the Console Admin SDK page.
-3. Later slices: content seed in CI, Hosting deploy, client Auth cutover.
+3. After Hosting is live: Firebase Console → Authentication → Settings → Authorized domains → add `world-builder-dd285.web.app` (and `firebaseapp.com`) when wiring Google Auth.
+4. Later slices: content seed in CI, client Auth/Functions cutover (so Hosting is fully playable without localhost API).
 
 ## Phases (game)
 

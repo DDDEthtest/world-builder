@@ -5,6 +5,10 @@ on:
     branches: [main, develop]
     paths:
       - 'firebase/**'
+      - 'apps/web/**'
+      - 'packages/shared/**'
+      - 'package-lock.json'
+      - 'package.json'
       - '.github/workflows/deploy-firebase.yml'
   workflow_dispatch:
     inputs:
@@ -27,7 +31,9 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: firebase/functions/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            firebase/functions/package-lock.json
 
       - name: Resolve Firebase project
         id: project
@@ -75,11 +81,23 @@ jobs:
         working-directory: firebase/functions
         run: npm run build
 
+      - name: Install monorepo deps
+        if: steps.project.outputs.skip != 'true'
+        run: npm ci
+
+      - name: Build web for Hosting
+        if: steps.project.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          npm run build -w @iso/shared
+          npm run build -w @iso/web
+          test -f apps/web/dist/index.html
+
       - name: Install Firebase CLI
         if: steps.project.outputs.skip != 'true'
         run: npm install -g firebase-tools
 
-      - name: Deploy rules, indexes and functions
+      - name: Deploy rules, indexes, functions, hosting
         if: steps.project.outputs.skip != 'true'
         working-directory: firebase
         env:
@@ -94,8 +112,9 @@ jobs:
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
           firebase deploy \
             --project "${{ steps.project.outputs.project_id }}" \
-            --only firestore:rules,firestore:indexes,functions \
+            --only firestore:rules,firestore:indexes,functions,hosting \
             --non-interactive
+          echo "Hosting URL (typical): https://${{ steps.project.outputs.project_id }}.web.app"
 
       - name: Skip notice
         if: steps.project.outputs.skip == 'true'
