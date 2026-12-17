@@ -16,6 +16,7 @@ coverage/
 *.tsbuildinfo
 
 # Firebase
+firebase/hosting-dist/
 firebase/functions/lib/
 firebase-debug.log
 firebase-debug.*.log

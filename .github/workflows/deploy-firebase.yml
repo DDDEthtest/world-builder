@@ -7,6 +7,7 @@ on:
       - 'firebase/**'
       - 'apps/web/**'
       - 'packages/shared/**'
+      - 'assets/**'
       - 'package-lock.json'
       - 'package.json'
       - '.github/workflows/deploy-firebase.yml'
@@ -49,15 +50,18 @@ jobs:
           else
             ENV="dev"
           fi
-          echo "env=$ENV" >> "$GITHUB_OUTPUT"
-
           if [ "$ENV" = "prod" ]; then
             PROJECT_ID="${PROJECT_ID_PROD:-}"
             if [ -z "$PROJECT_ID" ]; then
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              echo "project_id=" >> "$GITHUB_OUTPUT"
-              echo "FIREBASE_PROJECT_ID_PROD is not set - skipping prod deploy (dev-only until prod project exists)."
-              exit 0
+              # Pilot: only world-builder-dd285 exists. Fall back to DEV so main merges
+              # actually deploy Hosting/Functions instead of a silent skip.
+              PROJECT_ID="${PROJECT_ID_DEV:-}"
+              if [ -z "$PROJECT_ID" ]; then
+                echo "::error::FIREBASE_PROJECT_ID_DEV secret is required (prod secret unset; need DEV fallback)"
+                exit 1
+              fi
+              ENV="dev"
+              echo "FIREBASE_PROJECT_ID_PROD unset — deploying to DEV project $PROJECT_ID"
             fi
           else
             PROJECT_ID="${PROJECT_ID_DEV:-}"
@@ -67,6 +71,7 @@ jobs:
             fi
           fi
 
+          echo "env=$ENV" >> "$GITHUB_OUTPUT"
           echo "skip=false" >> "$GITHUB_OUTPUT"
           echo "project_id=$PROJECT_ID" >> "$GITHUB_OUTPUT"
           echo "Resolved env=$ENV project_id=$PROJECT_ID"
@@ -87,8 +92,25 @@ jobs:
 
       - name: Build web for Hosting
         if: steps.project.outputs.skip != 'true'
+        env:
+          # Public Firebase web config (same values as .env.example for world-builder-dd285).
+          # Optional repo Variables override defaults when set.
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ steps.project.outputs.project_id }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_MEASUREMENT_ID: ${{ vars.VITE_FIREBASE_MEASUREMENT_ID }}
         run: |
           set -euo pipefail
+          # Bake public client config (safe; already in .env.example).
+          export VITE_FIREBASE_API_KEY="${VITE_FIREBASE_API_KEY:-AIzaSyD8ZMLORq0KZGACFZ25cM3CwVuemSquVak}"
+          export VITE_FIREBASE_AUTH_DOMAIN="${VITE_FIREBASE_AUTH_DOMAIN:-world-builder-dd285.firebaseapp.com}"
+          export VITE_FIREBASE_STORAGE_BUCKET="${VITE_FIREBASE_STORAGE_BUCKET:-world-builder-dd285.firebasestorage.app}"
+          export VITE_FIREBASE_MESSAGING_SENDER_ID="${VITE_FIREBASE_MESSAGING_SENDER_ID:-940160602772}"
+          export VITE_FIREBASE_APP_ID="${VITE_FIREBASE_APP_ID:-1:940160602772:web:45279310a441af668a9a81}"
+          export VITE_FIREBASE_MEASUREMENT_ID="${VITE_FIREBASE_MEASUREMENT_ID:-G-LCLN4MEJFQ}"
           npm run build -w @iso/shared
           npm run build -w @iso/web
           test -f apps/web/dist/index.html
@@ -96,7 +118,19 @@ jobs:
           rm -rf firebase/hosting-dist
           mkdir -p firebase/hosting-dist
           cp -a apps/web/dist/. firebase/hosting-dist/
+
+          # Static /storage assets (gallery + ground + avatars) — Hosting serves before SPA rewrite.
+          mkdir -p firebase/hosting-dist/storage/gallery
+          mkdir -p firebase/hosting-dist/storage/avatars
+          mkdir -p firebase/hosting-dist/avatars
+          cp -a assets/gallery/. firebase/hosting-dist/storage/gallery/
+          cp -a assets/ground/tile.png firebase/hosting-dist/storage/ground-tile.png
+          cp -a assets/avatars/. firebase/hosting-dist/storage/avatars/
+          cp -a assets/avatars/. firebase/hosting-dist/avatars/
+
           test -f firebase/hosting-dist/index.html
+          test -f firebase/hosting-dist/storage/ground-tile.png
+          test -f firebase/hosting-dist/storage/gallery/preset_building_cottage_a.png
 
       - name: Install Firebase CLI
         if: steps.project.outputs.skip != 'true'
@@ -114,35 +148,20 @@ jobs:
           fi
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" > "$RUNNER_TEMP/sa.json"
 
-      # Hosting + rules first so the develop URL can go live without full Functions IAM.
-      - name: Deploy rules, indexes, hosting
+      - name: Deploy rules, indexes, hosting, functions
         if: steps.project.outputs.skip != 'true'
         working-directory: firebase
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
         run: |
           set -euo pipefail
+          # Required for Open my plot on .web.app (/api → api function).
+          # HUMAN if this fails: enable Cloud Run + Eventarc APIs and grant ActAs
+          # (Service Account User) on world-builder-dd285@appspot.gserviceaccount.com
+          # — see README "Remaining human steps".
           firebase deploy \
             --project "${{ steps.project.outputs.project_id }}" \
-            --only firestore:rules,firestore:indexes,hosting \
+            --only firestore:rules,firestore:indexes,hosting,functions \
             --non-interactive
           echo "Hosting URL: https://${{ steps.project.outputs.project_id }}.web.app"
-
-      # Optional until Cloud Run / Eventarc / ActAs roles are fully granted.
-      - name: Deploy functions (best effort)
-        if: steps.project.outputs.skip != 'true'
-        continue-on-error: true
-        working-directory: firebase
-        env:
-          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
-        run: |
-          set -euo pipefail
-          firebase deploy \
-            --project "${{ steps.project.outputs.project_id }}" \
-            --only functions \
-            --non-interactive
-
-      - name: Skip notice
-        if: steps.project.outputs.skip == 'true'
-        run: |
-          echo "No-op: prod target skipped until FIREBASE_PROJECT_ID_PROD is configured."
+          echo "API health: https://${{ steps.project.outputs.project_id }}.web.app/api/health"

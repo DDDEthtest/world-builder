@@ -26,7 +26,17 @@ export async function login(email: string, displayName?: string): Promise<Sessio
   );
 }
 
-export async function googleAuthStatus(): Promise<{ configured: boolean }> {
+export async function loginWithFirebaseIdToken(idToken: string): Promise<Session> {
+  return json(
+    await fetch(`${API}/auth/firebase`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ idToken }),
+    }),
+  );
+}
+
+export async function googleAuthStatus(): Promise<{ configured: boolean; provider?: string }> {
   return json(await fetch(`${API}/auth/google/status`));
 }
 
