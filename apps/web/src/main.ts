@@ -12,10 +12,12 @@ import {
   googleAuthStatus,
   googleStartUrl,
   login,
+  loginWithFirebaseIdToken,
   placeGallery,
   removePlacement,
   type Session,
 } from "./api";
+import { firebaseConfigured, signInWithGoogleIdToken } from "./firebase";
 import { PlotScene, type ScenePlacement } from "./plotScene";
 
 const sessionEl = document.getElementById("session")!;
@@ -150,11 +152,13 @@ async function boot() {
 }
 
 async function renderLogin(visiting: boolean, errorMessage?: string | null) {
-  let googleConfigured = false;
-  try {
-    googleConfigured = (await googleAuthStatus()).configured;
-  } catch {
-    googleConfigured = false;
+  let googleConfigured = firebaseConfigured();
+  if (!googleConfigured) {
+    try {
+      googleConfigured = (await googleAuthStatus()).configured;
+    } catch {
+      googleConfigured = false;
+    }
   }
 
   sidebar.innerHTML = `
@@ -181,7 +185,20 @@ async function renderLogin(visiting: boolean, errorMessage?: string | null) {
 
   const googleBtn = document.getElementById("google-btn");
   if (googleBtn) {
-    googleBtn.onclick = () => {
+    googleBtn.onclick = async () => {
+      // Hosting / Firebase Auth path
+      if (firebaseConfigured()) {
+        try {
+          const idToken = await signInWithGoogleIdToken();
+          const next = await loginWithFirebaseIdToken(idToken);
+          await enterWithSession(next, visiting);
+        } catch (e) {
+          console.error(e);
+          await renderLogin(visiting, "Google sign-in failed. Try again or use email.");
+        }
+        return;
+      }
+      // Local Fastify Google OAuth (SQLite demo)
       window.location.href = googleStartUrl(visitSlug);
     };
   }
