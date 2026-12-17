@@ -212,7 +212,7 @@ function renderSidebar() {
   sidebar.innerHTML = `
     <div class="stack">
       <h2>${visitMode ? "Visiting" : "Build"}</h2>
-      <p class="muted">${scene.mode === "interior" ? "Inside a building — click the entry cell to leave." : "Arrows or click to walk. Shift-drag to pan. Wheel to zoom."}</p>
+      <p class="muted">${scene.mode === "interior" ? "Inside a building — click the entry cell to leave." : "Arrows or click to walk — the view follows near edges. Shift-drag to pan. Wheel to zoom."}</p>
       ${canBuild ? `
       <div class="panel-block stack">
         <h3>Place element</h3>
