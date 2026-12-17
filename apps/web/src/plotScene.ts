@@ -13,6 +13,7 @@ import {
   PLOT_SIZE,
   TILE_HALF_H,
   TILE_HALF_W,
+  avatarDrawIndex,
   buildingAtDoorOutside,
   buildingDoorOutside,
   cellInFootprint,
@@ -95,6 +96,8 @@ export class PlotScene {
   private pressedArrows = new Set<ArrowKey>();
   private lastArrow: ArrowKey | null = null;
   private stockLabels = new Map<string, Text>();
+  /** Placement sprites in entityLayer (for depth reorder without texture reload). */
+  private placementSprites = new Map<string, Sprite>();
   /** Screen inset fraction for camera edge-nudge (LTTP-lite follow). */
   private readonly viewMargin = 0.18;
   private lastScreenW = 0;
@@ -288,11 +291,10 @@ export class PlotScene {
   }
 
   private async redrawEntities() {
-    // keep avatar
     const avatar = this.avatar;
     this.entityLayer.removeChildren();
-    this.entityLayer.addChild(avatar);
     this.stockLabels.clear();
+    this.placementSprites.clear();
 
     const sorted = [...this.placements].sort(compareDepth);
     for (const p of sorted) {
@@ -337,19 +339,26 @@ export class PlotScene {
         }
         this.callbacks.onSelectPlacement?.(p);
       });
-      this.entityLayer.addChild(spr);
+      this.placementSprites.set(p.id, spr);
 
       if (p.collectible && p.editionSize) {
         const label = new Text({
           text: `${p.stockLeft ?? 0} of ${p.editionSize} left`,
           style: { fontSize: 12, fill: 0x1f2a24, fontFamily: "Nunito" },
         });
-        label.position.set(front.sx - 30, front.sy - ah - 12);
-        this.entityLayer.addChild(label);
+        // Parent under placement so labels follow entity depth (pilot cut).
+        label.position.set(-30, -ah - 12);
+        spr.addChild(label);
         this.stockLabels.set(p.id, label);
       }
       void origin;
     }
+
+    for (const p of sorted) {
+      const spr = this.placementSprites.get(p.id);
+      if (spr) this.entityLayer.addChild(spr);
+    }
+    this.entityLayer.addChild(avatar);
     this.syncAvatarSprite();
   }
 
@@ -357,7 +366,18 @@ export class PlotScene {
     const { sx, sy } = gridToScreen(this.avatarCell.gx + 0.5, this.avatarCell.gy + 0.5);
     this.avatar.texture = this.avatarTexture(this.facing);
     this.avatar.position.set(sx, sy + 8);
-    // depth: re-add avatar among entities roughly
+    this.applyAvatarDepth();
+  }
+
+  /** Re-insert avatar among placement sprites using brief compareDepth (1-cell footprint). */
+  private applyAvatarDepth() {
+    if (!this.avatar.parent) {
+      this.entityLayer.addChild(this.avatar);
+    }
+    const sortedPlacements = [...this.placements].sort(compareDepth);
+    const index = avatarDrawIndex(this.avatarCell, sortedPlacements);
+    const max = Math.max(0, this.entityLayer.children.length - 1);
+    this.entityLayer.setChildIndex(this.avatar, Math.min(index, max));
   }
 
   private currentWalkable() {

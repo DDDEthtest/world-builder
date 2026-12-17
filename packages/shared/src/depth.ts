@@ -1,4 +1,4 @@
-import type { Footprint } from "./types.js";
+import type { Cell, Footprint } from "./types.js";
 
 function maxGx(f: Footprint): number {
   return f.gx + f.w;
@@ -11,6 +11,11 @@ function maxGy(f: Footprint): number {
 }
 function minGy(f: Footprint): number {
   return f.gy;
+}
+
+/** Avatar occupies exactly one cell (brief). */
+export function avatarFootprint(cell: Cell): Footprint {
+  return { gx: cell.gx, gy: cell.gy, w: 1, d: 1 };
 }
 
 /**
@@ -31,4 +36,13 @@ export function compareDepth(a: Footprint, b: Footprint): number {
 
 export function sortByDepth<T extends Footprint>(items: T[]): T[] {
   return [...items].sort(compareDepth);
+}
+
+/**
+ * Index of the avatar among placements+avatar after compareDepth sort
+ * (0 = drawn first / behind). Pure helper for scene child order + tests.
+ */
+export function avatarDrawIndex(avatarCell: Cell, placements: Footprint[]): number {
+  const avatar = avatarFootprint(avatarCell);
+  return sortByDepth([...placements, avatar]).indexOf(avatar);
 }
