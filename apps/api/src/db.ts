@@ -15,6 +15,23 @@ export const DB_PATH = path.join(DATA_DIR, "pilot.db");
 
 let db: Database.Database | null = null;
 
+function applyGoogleAuthMigration(db: Database.Database) {
+  const cols = db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>;
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has("email")) {
+    db.exec("ALTER TABLE users ADD COLUMN email TEXT");
+  }
+  if (!names.has("google_sub")) {
+    db.exec("ALTER TABLE users ADD COLUMN google_sub TEXT");
+  }
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique
+      ON users(email) WHERE email IS NOT NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_unique
+      ON users(google_sub) WHERE google_sub IS NOT NULL;
+  `);
+}
+
 export function getDb(): Database.Database {
   if (db) return db;
   fs.mkdirSync(STORAGE_DIR, { recursive: true });
@@ -26,6 +43,7 @@ export function getDb(): Database.Database {
     "utf8",
   );
   db.exec(migration);
+  applyGoogleAuthMigration(db);
   return db;
 }
 

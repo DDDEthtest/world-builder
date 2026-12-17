@@ -179,6 +179,48 @@ button.ghost {
   font-size: 0.8rem;
 }
 
+.google-btn {
+  background: #fff;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  font-weight: 700;
+}
+
+.google-btn:hover {
+  background: #f7f3ea;
+}
+
+.google-hint {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  text-transform: lowercase;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.auth-error {
+  margin: 0;
+  color: #8b2e1f;
+  background: #f8e4de;
+  border-radius: 10px;
+  padding: 0.5rem 0.65rem;
+  font-size: 0.85rem;
+}
+
 .inventory-item {
   display: flex;
   gap: 0.6rem;

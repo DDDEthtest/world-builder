@@ -7,5 +7,6 @@
     "moduleResolution": "NodeNext"
   },
   "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.test.ts", "src/scripts/**/*.ts"],
   "references": [{ "path": "../../packages/shared" }]
 }

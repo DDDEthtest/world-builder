@@ -8,8 +8,22 @@ import { DATA_DIR, STORAGE_DIR, getDb } from "./db.js";
 import { acceptGeneration, attachInteriorImage } from "./services/accept.js";
 import { claimCopy } from "./services/claim.js";
 import { generateCandidate } from "./services/generation.js";
+import {
+  buildAuthorizeUrl,
+  codeChallengeS256,
+  consumeAuthHandoff,
+  createCodeVerifier,
+  createOAuthState,
+  exchangeCode,
+  googleConfigured,
+  mintAuthHandoff,
+  parseOAuthState,
+  readGoogleConfig,
+  verifyIdToken,
+  webRedirect,
+} from "./services/googleAuth.js";
 import { placeGalleryDesign, removePlacement } from "./services/placement.js";
-import { upsertUser } from "./services/users.js";
+import { ensurePilotUser, upsertUser } from "./services/users.js";
 
 const PORT = Number(process.env.PORT || 8787);
 
@@ -73,10 +87,102 @@ async function main() {
     };
   });
 
-  app.post<{ Body: { email: string; displayName?: string } }>("/auth/login", async (req) => {
+  app.get("/auth/google/status", async () => ({ configured: googleConfigured() }));
+
+  app.get<{ Querystring: { plot?: string } }>("/auth/google/start", async (req, reply) => {
+    const cfg = readGoogleConfig();
+    if (!cfg) {
+      return reply.code(503).send({ error: "google_not_configured" });
+    }
+    const visitPlot = req.query.plot ? String(req.query.plot) : null;
+    const pureVerifier = createCodeVerifier();
+    const state = createOAuthState(
+      cfg.sessionSecret,
+      JSON.stringify({ cv: pureVerifier, plot: visitPlot }),
+    );
+    const challenge = await codeChallengeS256(pureVerifier);
+    return reply.redirect(buildAuthorizeUrl(cfg, state, challenge));
+  });
+
+  app.get<{
+    Querystring: { code?: string; state?: string; error?: string };
+  }>("/auth/google/callback", async (req, reply) => {
+    const cfg = readGoogleConfig();
+    if (!cfg) {
+      return reply.redirect(
+        webRedirect("http://localhost:5173", { authError: "google_not_configured" }),
+      );
+    }
+
+    if (req.query.error) {
+      return reply.redirect(
+        webRedirect(cfg.webOrigin, { authError: String(req.query.error) }),
+      );
+    }
+
+    const code = req.query.code ? String(req.query.code) : "";
+    const state = req.query.state ? String(req.query.state) : "";
+    const parsed = parseOAuthState(state, cfg.sessionSecret);
+    if (!code || !parsed) {
+      return reply.redirect(webRedirect(cfg.webOrigin, { authError: "invalid_state" }));
+    }
+
+    let codeVerifier = parsed.codeVerifier;
+    let visitPlot: string | null = null;
+    try {
+      const nested = JSON.parse(parsed.codeVerifier) as { cv?: string; plot?: string | null };
+      if (nested.cv) {
+        codeVerifier = nested.cv;
+        visitPlot = nested.plot || null;
+      }
+    } catch {
+      /* plain verifier */
+    }
+
+    try {
+      const { id_token } = await exchangeCode(cfg, code, codeVerifier);
+      const claims = await verifyIdToken(id_token, cfg.clientId);
+      const session = ensurePilotUser(db, {
+        email: claims.email,
+        displayName: claims.name,
+        googleSub: claims.sub,
+      });
+      const authToken = mintAuthHandoff(cfg.sessionSecret, session);
+      return reply.redirect(webRedirect(cfg.webOrigin, { authToken, visitPlot }));
+    } catch (e) {
+      const err = e as { message?: string };
+      app.log.error(e);
+      const codeName =
+        err.message === "email_not_verified"
+          ? "email_not_verified"
+          : err.message === "Email already used"
+            ? "email_conflict"
+            : "google_auth_failed";
+      return reply.redirect(webRedirect(cfg.webOrigin, { authError: codeName, visitPlot }));
+    }
+  });
+
+  app.post<{ Body: { token?: string } }>("/auth/exchange", async (req, reply) => {
+    const cfg = readGoogleConfig();
+    const secret =
+      cfg?.sessionSecret ||
+      process.env.SESSION_SECRET?.trim() ||
+      "";
+    if (!secret) {
+      return reply.code(503).send({ error: "auth_handoff_unavailable" });
+    }
+    const token = String(req.body?.token || "");
+    const session = consumeAuthHandoff(token, secret);
+    if (!session) {
+      return reply.code(401).send({ error: "invalid_or_expired_token" });
+    }
+    return session;
+  });
+
+  app.post<{ Body: { email: string; displayName?: string } }>("/auth/login", async (req, reply) => {
     const email = String(req.body?.email || "").trim();
     if (!email.includes("@")) {
-      return app.httpErrors.badRequest("email required");
+      return reply.code(400).send({ error: "email required" });
     }
     return upsertUser(db, email, req.body?.displayName);
   });
@@ -103,15 +209,15 @@ async function main() {
     };
   });
 
-  app.get<{ Params: { plotId: string } }>("/plots/:plotId", async (req) => {
+  app.get<{ Params: { plotId: string } }>("/plots/:plotId", async (req, reply) => {
     const plot = db.prepare("SELECT * FROM plots WHERE id = ?").get(req.params.plotId);
-    if (!plot) return app.httpErrors.notFound();
+    if (!plot) return reply.code(404).send({ error: "not_found" });
     return { plot, ...loadPlotState(db, req.params.plotId) };
   });
 
-  app.get<{ Params: { slug: string } }>("/plots/by-slug/:slug", async (req) => {
+  app.get<{ Params: { slug: string } }>("/plots/by-slug/:slug", async (req, reply) => {
     const plot = db.prepare("SELECT * FROM plots WHERE share_slug = ?").get(req.params.slug);
-    if (!plot) return app.httpErrors.notFound();
+    if (!plot) return reply.code(404).send({ error: "not_found" });
     const p = plot as { id: string };
     return { plot, ...loadPlotState(db, p.id) };
   });
@@ -306,15 +412,12 @@ function loadPlotState(db: ReturnType<typeof getDb>, plotId: string) {
 function httpErr(app: ReturnType<typeof Fastify>, e: unknown) {
   const err = e as { statusCode?: number; message?: string };
   const code = err.statusCode || 500;
-  if (code === 400) return app.httpErrors.badRequest(err.message);
-  if (code === 402) {
-    return app.httpErrors.createError(402, err.message || "insufficient_credits");
-  }
-  if (code === 403) return app.httpErrors.forbidden(err.message);
-  if (code === 404) return app.httpErrors.notFound(err.message);
-  if (code === 409) return app.httpErrors.conflict(err.message);
-  app.log.error(e);
-  return app.httpErrors.internalServerError(err.message || "error");
+  const message = err.message || "error";
+  if (code >= 500) app.log.error(e);
+  // Fastify will serialize thrown errors with statusCode.
+  const boom = new Error(message) as Error & { statusCode: number };
+  boom.statusCode = code;
+  throw boom;
 }
 
 main().catch((err) => {

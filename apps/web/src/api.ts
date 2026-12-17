@@ -26,6 +26,25 @@ export async function login(email: string, displayName?: string): Promise<Sessio
   );
 }
 
+export async function googleAuthStatus(): Promise<{ configured: boolean }> {
+  return json(await fetch(`${API}/auth/google/status`));
+}
+
+export function googleStartUrl(visitPlot?: string | null): string {
+  const q = visitPlot ? `?plot=${encodeURIComponent(visitPlot)}` : "";
+  return `${API}/auth/google/start${q}`;
+}
+
+export async function exchangeAuthToken(token: string): Promise<Session> {
+  return json(
+    await fetch(`${API}/auth/exchange`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    }),
+  );
+}
+
 export async function getCredits(userId: string): Promise<number> {
   const r = await json<{ credits: number }>(await fetch(`${API}/users/${userId}/credits`));
   return r.credits;

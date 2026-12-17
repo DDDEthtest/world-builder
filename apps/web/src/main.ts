@@ -2,12 +2,15 @@ import {
   acceptGeneration,
   assetUrl,
   collect,
+  exchangeAuthToken,
   generate,
   getCredits,
   getInventory,
   getPlot,
   getPlotBySlug,
   getPresets,
+  googleAuthStatus,
+  googleStartUrl,
   login,
   placeGallery,
   removePlacement,
@@ -30,6 +33,42 @@ let visitMode = false;
 
 const params = new URLSearchParams(location.search);
 const visitSlug = params.get("plot");
+const authToken = params.get("authToken");
+const authError = params.get("authError");
+
+const AUTH_ERROR_COPY: Record<string, string> = {
+  email_not_verified: "Google email is not verified.",
+  email_conflict: "That email is already linked to another Google account.",
+  invalid_state: "Google sign-in expired. Try again.",
+  google_not_configured: "Google sign-in is not configured on this server.",
+  google_auth_failed: "Google sign-in failed. Try again or use email.",
+  access_denied: "Google sign-in was cancelled.",
+};
+
+function clearAuthParamsFromUrl() {
+  const url = new URL(location.href);
+  url.searchParams.delete("authToken");
+  url.searchParams.delete("authError");
+  history.replaceState({}, "", url.pathname + url.search + url.hash);
+}
+
+async function enterWithSession(next: Session, visiting: boolean) {
+  session = next;
+  sessionEl.innerHTML = `<span class="pill">${session.userId}</span> · <span id="credits">${session.credits}</span> credits`;
+  if (visiting && visitSlug) {
+    visitMode = true;
+    const data = await getPlotBySlug(visitSlug);
+    scene.setOwner(data.plot.owner_id === session.userId);
+    await loadPlotData(data);
+  } else {
+    visitMode = false;
+    scene.setOwner(true);
+    const data = await getPlot(session.plotId);
+    await loadPlotData(data);
+  }
+  presets = await getPresets();
+  renderSidebar();
+}
 
 async function boot() {
   scene = new PlotScene(gameRoot, {
@@ -48,18 +87,47 @@ async function boot() {
   });
   await scene.init();
 
-  if (visitSlug) {
-    renderLogin(true);
-  } else {
-    renderLogin(false);
+  const visiting = Boolean(visitSlug);
+
+  if (authToken) {
+    try {
+      const next = await exchangeAuthToken(authToken);
+      clearAuthParamsFromUrl();
+      await enterWithSession(next, visiting);
+      return;
+    } catch (e) {
+      clearAuthParamsFromUrl();
+      console.error(e);
+      await renderLogin(visiting, "Google sign-in handoff failed. Try again or use email.");
+      return;
+    }
   }
+
+  const errMsg = authError ? AUTH_ERROR_COPY[authError] || `Sign-in error: ${authError}` : null;
+  if (authError) clearAuthParamsFromUrl();
+  await renderLogin(visiting, errMsg);
 }
 
-function renderLogin(visiting: boolean) {
+async function renderLogin(visiting: boolean, errorMessage?: string | null) {
+  let googleConfigured = false;
+  try {
+    googleConfigured = (await googleAuthStatus()).configured;
+  } catch {
+    googleConfigured = false;
+  }
+
   sidebar.innerHTML = `
     <div class="stack">
       <h2>${visiting ? "Visit a plot" : "Sign in"}</h2>
       <p class="muted">${visiting ? "Sign in to walk and collect. Building is owner-only." : "Email is your pilot identity. New players get a 50×50 plot and 30 credits."}</p>
+      ${errorMessage ? `<p class="auth-error" role="alert">${errorMessage}</p>` : ""}
+      ${
+        googleConfigured
+          ? `<button type="button" id="google-btn" class="google-btn">Continue with Google</button>
+             <p class="muted google-hint">Uses your Google email as the same pilot identity.</p>
+             <div class="auth-divider"><span>or use email</span></div>`
+          : ""
+      }
       <label class="field">Email
         <input id="email" type="email" placeholder="you@example.com" value="tester@example.com" />
       </label>
@@ -69,24 +137,19 @@ function renderLogin(visiting: boolean) {
       <button id="login-btn">${visiting ? "Enter plot" : "Open my plot"}</button>
     </div>
   `;
+
+  const googleBtn = document.getElementById("google-btn");
+  if (googleBtn) {
+    googleBtn.onclick = () => {
+      window.location.href = googleStartUrl(visitSlug);
+    };
+  }
+
   document.getElementById("login-btn")!.onclick = async () => {
     const email = (document.getElementById("email") as HTMLInputElement).value;
     const displayName = (document.getElementById("name") as HTMLInputElement).value;
-    session = await login(email, displayName || undefined);
-    sessionEl.innerHTML = `<span class="pill">${session.userId}</span> · <span id="credits">${session.credits}</span> credits`;
-    if (visiting && visitSlug) {
-      visitMode = true;
-      const data = await getPlotBySlug(visitSlug);
-      scene.setOwner(data.plot.owner_id === session.userId);
-      await loadPlotData(data);
-    } else {
-      visitMode = false;
-      scene.setOwner(true);
-      const data = await getPlot(session.plotId);
-      await loadPlotData(data);
-    }
-    presets = await getPresets();
-    renderSidebar();
+    const next = await login(email, displayName || undefined);
+    await enterWithSession(next, visiting);
   };
 }
 

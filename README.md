@@ -22,7 +22,15 @@ npm run dev
 - Web: http://localhost:5173
 - API: http://localhost:8787
 
-Demo sign-in uses email as identity (no password). Set `GEMINI_API_KEY` for real generation; without it the API uses mock sprites that exercise validation.
+Demo sign-in uses email as identity (no password). Optionally enable **Sign in with Google** (same email = same pilot identity). Set `GEMINI_API_KEY` for real generation; without it the API uses mock sprites that exercise validation.
+
+## Google Connect
+
+Keeps email as the pilot identity. Google’s verified email links to (or creates) the same user, plot, and credit grant.
+
+1. Create a Google Cloud **OAuth Web client** (consent screen + client ID/secret). See `.env.example` for origins/redirect URIs.
+2. Set API env vars: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `WEB_ORIGIN` (and preferably `SESSION_SECRET`).
+3. Restart the API. The sign-in panel shows **Continue with Google** when configured; email **Open my plot** still works if Google is unset.
 
 ## Phases
 

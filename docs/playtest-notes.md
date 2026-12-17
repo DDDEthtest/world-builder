@@ -5,7 +5,7 @@ Closed pilot test support for 5–10 people.
 ## How to run a human playtest
 
 1. `npm install && npm run seed && npm run dev`
-2. Each tester signs in with a unique email at http://localhost:5173
+2. Each tester signs in with a unique email (or Continue with Google, if configured) at http://localhost:5173
 3. Share plot links from the sidebar (`?plot=<shareSlug>`)
 4. Collect metrics: `curl -s http://localhost:8787/metrics/playtest`
 
