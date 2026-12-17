@@ -9,6 +9,7 @@
     "seed": "tsx src/seed.ts",
     "test": "tsx --test src/guideRender.test.ts src/avatarProcess.test.ts src/services/claim.test.ts src/credits.test.ts src/services/users.test.ts src/services/googleAuth.test.ts",
     "process-avatars": "tsx src/scripts/process-avatars.ts",
+    "process-cottage-a": "tsx src/scripts/process-cottage-a.ts",
     "phase2-bench": "tsx src/scripts/phase2-bench.ts",
     "playtest-metrics": "tsx src/scripts/playtest-metrics.ts"
   },
