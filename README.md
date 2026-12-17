@@ -12,7 +12,8 @@ Isometric prompt-builder pilot: private 50×50 plots, gallery + Gemini generatio
 - PixiJS client (`apps/web`)
 - Fastify + SQLite API (`apps/api`) — transitional offline demo; Supabase-shaped schema in `supabase/migrations`
 - Shared grid math / pathfinding (`packages/shared`)
-- Firebase skeleton (`firebase/`) — rules, indexes, Functions stub, emulators; cloud deploy waits on CI secrets
+- Firebase skeleton (`firebase/`) — rules, indexes, Functions stub, emulators
+- CI: `.github/workflows/deploy-firebase.yml` deploys rules/indexes/functions (`develop`→dev, `main`→prod when configured)
 
 ## Localhost modes
 
@@ -44,9 +45,11 @@ firebase emulators:start --config firebase/firebase.json
 Emulator UI: http://localhost:4000 (Auth 9099, Firestore 8080, Functions 5001).  
 Client wiring to Auth/Firestore emulators and seed scripts land in a later slice. Until then, keep using the SQLite demo for playtests.
 
-### 3. Remote dev cloud (blocked until secrets)
+### 3. Remote dev cloud (CI)
 
-Do **not** deploy from a laptop. CI will deploy rules/indexes/functions to `world-builder-dd285` once GitHub secrets hold a service account. See **Human next steps** below.
+Do **not** deploy from a laptop. GitHub Actions deploys rules/indexes/functions to `world-builder-dd285` via **Actions → Deploy Firebase → Run workflow** with environment `dev`.
+
+Push to `develop` (paths under `firebase/**`) also deploys to **dev**. Push to `main` targets **prod** only when `FIREBASE_PROJECT_ID_PROD` is set; otherwise that job no-ops.
 
 ## Branches
 
@@ -68,18 +71,21 @@ firebase/
 
 Public web config lives in `.env.example` as `VITE_FIREBASE_*`. Never commit a service account JSON or private keys.
 
-## Human next steps (CI deploy)
+## CI secrets (already expected)
 
-No service account is in this repo or chat. When ready:
+| Secret | Purpose |
+| --- | --- |
+| `FIREBASE_PROJECT_ID_DEV` | Dev project id (`world-builder-dd285`) |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | Service account JSON for Admin / deploy |
+| `FIREBASE_PROJECT_ID_PROD` | Optional — when unset, `main`/prod dispatches no-op |
 
-1. Firebase Console → Project settings → **Service accounts** → Generate new private key (or create a dedicated CI SA with Firebase Admin + needed roles on `world-builder-dd285`).
-2. In GitHub repo **Settings → Secrets and variables → Actions**, add:
-   - `FIREBASE_PROJECT_ID_DEV` = `world-builder-dd285`
-   - `FIREBASE_SERVICE_ACCOUNT_JSON` = full JSON of that key  
-   (Later: `FIREBASE_PROJECT_ID_PROD` when a prod project exists.)
-3. Add `.github/workflows/deploy-firebase.yml` (vestibulai pattern: `develop`→dev, `main`→prod) — not in this bootstrap PR.
-4. First deploy: `workflow_dispatch` against **dev only**; confirm prod is untouched.
-5. Do not paste the service account into chat or commit it.
+Never commit the service account or paste it into chat.
+
+## Remaining human steps
+
+1. Add `FIREBASE_PROJECT_ID_PROD` when a prod Firebase project exists.
+2. Optionally create a dedicated CI service account (least privilege) and rotate the key generated from the Console Admin SDK page.
+3. Later slices: content seed in CI, Hosting deploy, client Auth cutover.
 
 ## Phases (game)
 
