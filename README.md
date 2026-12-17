@@ -11,18 +11,26 @@ Draft Origin repo — name TBD by the user (`publish-repo` not run yet).
 - Fastify + SQLite API (`apps/api`) — Supabase-shaped schema in `supabase/migrations`
 - Shared grid math / pathfinding (`packages/shared`)
 
-## Quick start
+## Quick start (localhost)
+
+Use branch `cursor/keyboard-avatar-sprites-83eb` (watercolor avatar + arrow keys):
 
 ```bash
+git fetch origin
+git checkout cursor/keyboard-avatar-sprites-83eb
 npm install
 npm run seed
 npm run dev
 ```
 
+Then open **http://localhost:5173** (hard-refresh once: Ctrl/Cmd+Shift+R).
+
 - Web: http://localhost:5173
 - API: http://localhost:8787
 
-**Movement:** click a walkable cell for A* pathfinding, or use **arrow keys** for one-step grid moves (Right `+gx` / Left `−gx` / Down `+gy` / Up `−gy`). Avatar uses four watercolor facing sprites under `assets/avatars/`.
+**You should see:** a chibi boy (yellow jacket, red scarf), sidebar text **“Arrows or click to walk…”**, and arrow keys moving the avatar.
+
+**Movement:** click a walkable cell for A* pathfinding, or use **arrow keys** for one-step grid moves (Right `+gx` / Left `−gx` / Down `+gy` / Up `−gy`). Avatar frames ship in `apps/web/public/avatars/` (and `assets/avatars/`) so localhost does not depend on API storage for the sprite art.
 
 Demo sign-in uses email as identity (no password). Optionally enable **Sign in with Google** (same email = same pilot identity). Set `GEMINI_API_KEY` for real generation; without it the API uses mock sprites that exercise validation.
 

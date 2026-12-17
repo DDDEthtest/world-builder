@@ -15,6 +15,7 @@ import { processAvatarFacing, type AvatarFacing } from "../avatarProcess.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../../../../");
 const assetsAvatars = path.join(repoRoot, "assets/avatars");
+const webPublicAvatars = path.join(repoRoot, "apps/web/public/avatars");
 
 const DEFAULT_STORE = "/cursor/stores/self/media/avatar-sprites";
 
@@ -28,6 +29,7 @@ const MAP: { facing: AvatarFacing; file: string }[] = [
 async function main() {
   const srcDir = process.argv[2] || DEFAULT_STORE;
   fs.mkdirSync(assetsAvatars, { recursive: true });
+  fs.mkdirSync(webPublicAvatars, { recursive: true });
 
   for (const { facing, file } of MAP) {
     const src = path.join(srcDir, file);
@@ -37,8 +39,10 @@ async function main() {
     const input = fs.readFileSync(src);
     const out = await processAvatarFacing(input);
     const dest = path.join(assetsAvatars, `${facing}.png`);
+    const webDest = path.join(webPublicAvatars, `${facing}.png`);
     fs.writeFileSync(dest, out);
-    console.log("wrote", dest, `(${out.length} bytes)`);
+    fs.writeFileSync(webDest, out);
+    console.log("wrote", dest, "and", webDest, `(${out.length} bytes)`);
   }
 }
 

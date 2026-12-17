@@ -81,6 +81,10 @@ async function main() {
     storeImage(db, frame, AVATAR_GAME_W, AVATAR_GAME_H, "game");
     fs.writeFileSync(path.join(assetsRoot, `avatars/${facing}.png`), frame);
     fs.writeFileSync(path.join(STORAGE_DIR, `avatars/${facing}.png`), frame);
+    // Keep Vite public copy in sync for localhost (no API required for avatar art).
+    const webPublic = path.resolve(assetsRoot, "../apps/web/public/avatars");
+    fs.mkdirSync(webPublic, { recursive: true });
+    fs.writeFileSync(path.join(webPublic, `${facing}.png`), frame);
   }
 
   const buildingId = "preset_building";

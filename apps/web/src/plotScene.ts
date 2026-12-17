@@ -123,12 +123,18 @@ export class PlotScene {
   private async loadAvatarTextures() {
     await Promise.all(
       ALL_FACINGS.map(async (facing) => {
-        try {
-          const tex = await Assets.load<Texture>(`/storage/avatars/${facing}.png`);
-          this.avatarTextures.set(facing, tex);
-        } catch {
-          this.avatarTextures.set(facing, this.fallbackAvatarTexture(facing));
+        // Prefer Vite-served public assets so localhost works without API seed.
+        const urls = [`/avatars/${facing}.png`, `/storage/avatars/${facing}.png`];
+        let loaded: Texture | null = null;
+        for (const url of urls) {
+          try {
+            loaded = await Assets.load<Texture>(url);
+            break;
+          } catch (err) {
+            console.warn(`Avatar texture failed: ${url}`, err);
+          }
         }
+        this.avatarTextures.set(facing, loaded ?? this.fallbackAvatarTexture(facing));
       }),
     );
   }
