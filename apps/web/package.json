@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@iso/shared": "*",
+    "firebase": "^11.6.0",
     "pixi.js": "^8.8.1"
   },
   "devDependencies": {
