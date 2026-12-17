@@ -92,6 +92,11 @@ jobs:
           npm run build -w @iso/shared
           npm run build -w @iso/web
           test -f apps/web/dist/index.html
+          # Firebase Hosting public/ must live under firebase/ (cannot use ../apps/web/dist).
+          rm -rf firebase/hosting-dist
+          mkdir -p firebase/hosting-dist
+          cp -a apps/web/dist/. firebase/hosting-dist/
+          test -f firebase/hosting-dist/index.html
 
       - name: Install Firebase CLI
         if: steps.project.outputs.skip != 'true'

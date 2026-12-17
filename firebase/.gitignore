@@ -1,0 +1,7 @@
+hosting-dist/**
+!hosting-dist/.gitkeep
+functions/lib/
+functions/node_modules/
+*.local
+firebase-debug.log
+firebase-debug.*.log
