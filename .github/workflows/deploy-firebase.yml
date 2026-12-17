@@ -50,15 +50,18 @@ jobs:
           else
             ENV="dev"
           fi
-          echo "env=$ENV" >> "$GITHUB_OUTPUT"
-
           if [ "$ENV" = "prod" ]; then
             PROJECT_ID="${PROJECT_ID_PROD:-}"
             if [ -z "$PROJECT_ID" ]; then
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              echo "project_id=" >> "$GITHUB_OUTPUT"
-              echo "FIREBASE_PROJECT_ID_PROD is not set - skipping prod deploy (dev-only until prod project exists)."
-              exit 0
+              # Pilot: only world-builder-dd285 exists. Fall back to DEV so main merges
+              # actually deploy Hosting/Functions instead of a silent skip.
+              PROJECT_ID="${PROJECT_ID_DEV:-}"
+              if [ -z "$PROJECT_ID" ]; then
+                echo "::error::FIREBASE_PROJECT_ID_DEV secret is required (prod secret unset; need DEV fallback)"
+                exit 1
+              fi
+              ENV="dev"
+              echo "FIREBASE_PROJECT_ID_PROD unset — deploying to DEV project $PROJECT_ID"
             fi
           else
             PROJECT_ID="${PROJECT_ID_DEV:-}"
@@ -68,6 +71,7 @@ jobs:
             fi
           fi
 
+          echo "env=$ENV" >> "$GITHUB_OUTPUT"
           echo "skip=false" >> "$GITHUB_OUTPUT"
           echo "project_id=$PROJECT_ID" >> "$GITHUB_OUTPUT"
           echo "Resolved env=$ENV project_id=$PROJECT_ID"
@@ -161,8 +165,3 @@ jobs:
             --non-interactive
           echo "Hosting URL: https://${{ steps.project.outputs.project_id }}.web.app"
           echo "API health: https://${{ steps.project.outputs.project_id }}.web.app/api/health"
-
-      - name: Skip notice
-        if: steps.project.outputs.skip == 'true'
-        run: |
-          echo "Prod target skipped until FIREBASE_PROJECT_ID_PROD is configured."

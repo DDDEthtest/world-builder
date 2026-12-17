@@ -54,7 +54,7 @@ After a successful **dev** deploy:
 - **Open my plot** → `POST /api/auth/login` (email) or Google via Firebase Auth → `POST /api/auth/firebase`  
 - Pilot data in Firestore (`users`, `plots`, `credit_ledger`); placements/generate stubbed `501` until the next slice
 
-Push to `develop` (paths under `firebase/**`, `apps/web/**`, `assets/**`, …) deploys **dev**. Push to `main` targets **prod** only when `FIREBASE_PROJECT_ID_PROD` is set; otherwise that job no-ops.
+Push to `develop` (paths under `firebase/**`, `apps/web/**`, `assets/**`, …) deploys **dev**. Push to `main` targets **prod** when `FIREBASE_PROJECT_ID_PROD` is set; if that secret is unset (pilot today), **main falls back to the DEV project** so Hosting/Functions still update `world-builder-dd285`.
 
 Do **not** deploy from a laptop. Use **Actions → Deploy Firebase → Run workflow** (`dev`).
 
@@ -85,7 +85,7 @@ Public web config lives in `.env.example` as `VITE_FIREBASE_*`. Never commit a s
 | --- | --- |
 | `FIREBASE_PROJECT_ID_DEV` | Dev project id (`world-builder-dd285`) |
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | Service account JSON for Admin / deploy |
-| `FIREBASE_PROJECT_ID_PROD` | Optional — when unset, `main`/prod dispatches no-op |
+| `FIREBASE_PROJECT_ID_PROD` | Optional — when unset, `main`/prod falls back to DEV project |
 
 Optional repo **Variables** `VITE_FIREBASE_*` override the baked client config (defaults match `.env.example` for `world-builder-dd285`).
 
