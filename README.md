@@ -47,7 +47,7 @@ Client wiring to Auth/Firestore emulators and seed scripts land in a later slice
 
 ### 3. Remote dev cloud (CI + Hosting)
 
-Do **not** deploy from a laptop. GitHub Actions deploys rules, indexes, Functions, and the Vite web build (Hosting) to `world-builder-dd285` via **Actions → Deploy Firebase → Run workflow** with environment `dev`.
+Do **not** deploy from a laptop. GitHub Actions deploys rules, indexes, and the Vite web build (Hosting) to `world-builder-dd285` via **Actions → Deploy Firebase → Run workflow** with environment `dev`. Functions deploy is best-effort until Cloud Run / Eventarc APIs and Service Account User (`…@appspot.gserviceaccount.com`) are fully granted.
 
 After a successful **dev** deploy, the static site is at:
 
