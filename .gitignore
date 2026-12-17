@@ -14,3 +14,14 @@ coverage/
 .turbo/
 *.log
 *.tsbuildinfo
+
+# Firebase
+firebase/functions/lib/
+firebase-debug.log
+firebase-debug.*.log
+firestore-debug.log
+ui-debug.log
+pubsub-debug.log
+*.secret.json
+*-firebase-adminsdk-*.json
+serviceAccount*.json
