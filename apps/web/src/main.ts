@@ -33,6 +33,57 @@ let selectedGalleryId: string | null = null;
 let pendingGeneration: { id: string; previewUrl: string } | null = null;
 let visitMode = false;
 let placing = false;
+let pendingEnterBuilding: ScenePlacement | null = null;
+
+function ensureEnterModal(): HTMLElement {
+  let modal = document.getElementById("enter-modal");
+  if (modal) return modal;
+  modal = document.createElement("div");
+  modal.id = "enter-modal";
+  modal.className = "enter-modal hidden";
+  modal.setAttribute("role", "dialog");
+  modal.setAttribute("aria-modal", "true");
+  modal.setAttribute("aria-labelledby", "enter-modal-title");
+  modal.innerHTML = `
+    <div class="enter-modal-card">
+      <h3 id="enter-modal-title">Enter this building?</h3>
+      <p class="muted" id="enter-modal-body">Walk inside through the doorway, or stay outside.</p>
+      <div class="row">
+        <button type="button" id="enter-modal-confirm">Enter</button>
+        <button type="button" id="enter-modal-cancel" class="secondary">Cancel</button>
+      </div>
+    </div>
+  `;
+  gameRoot.appendChild(modal);
+  document.getElementById("enter-modal-confirm")!.addEventListener("click", () => {
+    const building = pendingEnterBuilding;
+    hideEnterModal();
+    if (building) scene.confirmEnter(building);
+  });
+  document.getElementById("enter-modal-cancel")!.addEventListener("click", () => {
+    const building = pendingEnterBuilding;
+    hideEnterModal();
+    if (building) scene.declineEnter(building);
+  });
+  return modal;
+}
+
+function showEnterModal(building: ScenePlacement) {
+  pendingEnterBuilding = building;
+  const modal = ensureEnterModal();
+  const body = document.getElementById("enter-modal-body");
+  if (body) {
+    const name = building.presetName?.trim() || "this building";
+    body.textContent = `Enter ${name}? You can leave later from the marked exit cell.`;
+  }
+  modal.classList.remove("hidden");
+}
+
+function hideEnterModal() {
+  pendingEnterBuilding = null;
+  const modal = document.getElementById("enter-modal");
+  if (modal) modal.classList.add("hidden");
+}
 
 const params = new URLSearchParams(location.search);
 const visitSlug = params.get("plot");
@@ -112,6 +163,7 @@ async function boot() {
       void placeSelected();
     },
     onEnterBuilding: async () => {
+      hideEnterModal();
       await refreshPlacements();
       renderSidebar();
     },
@@ -119,12 +171,22 @@ async function boot() {
       await refreshPlacements();
       renderSidebar();
     },
+    onRequestEnter: (building) => {
+      showEnterModal(building);
+    },
   });
   await scene.init();
+  ensureEnterModal();
 
   window.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     if (isTypingTarget(e.target)) return;
+    if (pendingEnterBuilding) {
+      const building = pendingEnterBuilding;
+      hideEnterModal();
+      scene.declineEnter(building);
+      return;
+    }
     if (!selectedGalleryId) return;
     clearPlaceMode();
     renderSidebar();
@@ -269,10 +331,10 @@ function renderSidebar() {
 
   const help =
     scene.mode === "interior"
-      ? "Inside a building — click the entry cell to leave. Arrows to walk."
+      ? "Inside — walk onto the blue exit cue (or click it) to leave. Arrows to walk."
       : selectedGalleryId
         ? "Click plot to place. Esc cancels. Arrows to walk. Shift-drag to pan. Wheel to zoom."
-        : "Arrows to walk. Shift-drag to pan. Wheel to zoom.";
+        : "Arrows to walk. First touch on a building asks to enter. Blue pads mark doors. Shift-drag to pan. Wheel to zoom.";
 
   sidebar.innerHTML = `
     <div class="stack">

@@ -60,6 +60,36 @@ export function buildingAtDoorOutside(
   return undefined;
 }
 
+/** Building whose footprint contains `cell`, if any. */
+export function buildingCoveringCell(
+  placements: PlacementLike[],
+  cell: Cell,
+): PlacementLike | undefined {
+  for (const p of placements) {
+    if (!p.isBuilding) continue;
+    if (cellInFootprint(cell, p)) return p;
+  }
+  return undefined;
+}
+
+/** True if `cell` shares an orthogonal edge with any cell in `p`'s footprint. */
+export function isOrthogonallyAdjacentToFootprint(cell: Cell, p: PlacementLike): boolean {
+  for (const c of cellsCovered(p)) {
+    if (Math.abs(c.gx - cell.gx) + Math.abs(c.gy - cell.gy) === 1) return true;
+  }
+  return false;
+}
+
+/**
+ * Avatar is "in contact" with a building when standing on its door-outside pad
+ * or orthogonally adjacent to its footprint (used for enter-popup decline latch).
+ */
+export function inContactWithBuilding(avatar: Cell, building: PlacementLike): boolean {
+  const door = building.doorOutside ?? buildingDoorOutside(building);
+  if (sameCell(avatar, door)) return true;
+  return isOrthogonallyAdjacentToFootprint(avatar, building);
+}
+
 /**
  * Preferred cell just outside a building door after exiting (one step further
  * along +gy), falling back to the door cell when that would leave the grid.

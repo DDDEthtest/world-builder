@@ -61,6 +61,36 @@ main {
   min-height: 480px;
 }
 
+.enter-modal {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(18, 28, 24, 0.35);
+}
+
+.enter-modal.hidden {
+  display: none;
+}
+
+.enter-modal-card {
+  width: min(320px, 100%);
+  background: var(--panel);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  padding: 1rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.enter-modal-card h3 {
+  margin: 0;
+}
+
 #game-root canvas {
   width: 100% !important;
   height: 100% !important;
