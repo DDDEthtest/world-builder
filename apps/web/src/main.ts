@@ -30,6 +30,7 @@ let selectedPresetId = "preset_building";
 let selectedGalleryId: string | null = null;
 let pendingGeneration: { id: string; previewUrl: string } | null = null;
 let visitMode = false;
+let placing = false;
 
 const params = new URLSearchParams(location.search);
 const visitSlug = params.get("plot");
@@ -70,11 +71,43 @@ async function enterWithSession(next: Session, visiting: boolean) {
   renderSidebar();
 }
 
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+}
+
+function clearPlaceMode() {
+  selectedGalleryId = null;
+  scene.setFootprintPreview(null);
+}
+
+function enterPlaceModeForSelection() {
+  if (!presets || !selectedGalleryId) {
+    scene.setFootprintPreview(null);
+    return;
+  }
+  const p = presets.presets.find((x) => x.id === selectedPresetId)!;
+  scene.setFootprintPreview(
+    { w: Number(p.min_w), d: Number(p.min_d) },
+    {
+      blocksMovement: Boolean(p.blocks_movement),
+      isBuilding: p.kind === "building",
+      h: Number(p.height),
+    },
+  );
+}
+
 async function boot() {
   scene = new PlotScene(gameRoot, {
     onSelectPlacement: (p) => {
       if (!p) return;
+      // Place-mode swallows collect/remove.
+      if (selectedGalleryId) return;
       void onPlacementClicked(p);
+    },
+    onPlaceAtFootprint: () => {
+      void placeSelected();
     },
     onEnterBuilding: async () => {
       await refreshPlacements();
@@ -86,6 +119,14 @@ async function boot() {
     },
   });
   await scene.init();
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (isTypingTarget(e.target)) return;
+    if (!selectedGalleryId) return;
+    clearPlaceMode();
+    renderSidebar();
+  });
 
   const visiting = Boolean(visitSlug);
 
@@ -209,10 +250,17 @@ function renderSidebar() {
 
   const shareUrl = `${location.origin}${location.pathname}?plot=${session.shareSlug}`;
 
+  const help =
+    scene.mode === "interior"
+      ? "Inside a building — click the entry cell to leave. Arrows to walk."
+      : selectedGalleryId
+        ? "Click plot to place. Esc cancels. Arrows to walk. Shift-drag to pan. Wheel to zoom."
+        : "Arrows to walk. Shift-drag to pan. Wheel to zoom.";
+
   sidebar.innerHTML = `
     <div class="stack">
       <h2>${visitMode ? "Visiting" : "Build"}</h2>
-      <p class="muted">${scene.mode === "interior" ? "Inside a building — click the entry cell to leave." : "Arrows or click to walk. Shift-drag to pan. Wheel to zoom."}</p>
+      <p class="muted">${help}</p>
       ${canBuild ? `
       <div class="panel-block stack">
         <h3>Place element</h3>
@@ -226,15 +274,13 @@ function renderSidebar() {
             .filter((g) => g.gallery_kind !== "interior")
             .map(
               (g) => `
-            <button data-gal="${g.id}" class="${selectedGalleryId === g.id ? "secondary" : "ghost"}">
+            <button type="button" data-gal="${g.id}" class="${selectedGalleryId === g.id ? "selected" : ""}">
               <img src="${assetUrl(g.url)}" alt="${g.label}" />
               <span>${g.label}</span>
             </button>`,
             )
             .join("")}
         </div>
-        <button id="footprint-btn" class="secondary">Select footprint on plot</button>
-        <button id="place-btn" ${selectedGalleryId ? "" : "disabled"}>Place gallery art</button>
         <label class="field">Or prompt
           <textarea id="prompt" rows="3" placeholder="a two-storey cottage..."></textarea>
         </label>
@@ -276,26 +322,24 @@ function renderSidebar() {
     selectedPresetId = (e.target as HTMLSelectElement).value;
     selectedGalleryId = null;
     pendingGeneration = null;
-    const p = presets!.presets.find((x) => x.id === selectedPresetId)!;
-    const w = Number(p.min_w);
-    const d = Number(p.min_d);
-    scene.setFootprintPreview({ w, d });
+    scene.setFootprintPreview(null);
     renderSidebar();
   });
 
   document.querySelectorAll("[data-gal]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      selectedGalleryId = (btn as HTMLElement).dataset.gal || null;
+      const id = (btn as HTMLElement).dataset.gal || null;
+      if (!id) return;
+      if (selectedGalleryId === id) {
+        clearPlaceMode();
+      } else {
+        selectedGalleryId = id;
+        enterPlaceModeForSelection();
+      }
       renderSidebar();
     });
   });
 
-  document.getElementById("footprint-btn")?.addEventListener("click", () => {
-    const p = presets!.presets.find((x) => x.id === selectedPresetId)!;
-    scene.setFootprintPreview({ w: Number(p.min_w), d: Number(p.min_d) });
-  });
-
-  document.getElementById("place-btn")?.addEventListener("click", () => void placeSelected());
   document.getElementById("gen-btn")?.addEventListener("click", () => void runGenerate());
   document.getElementById("accept-btn")?.addEventListener("click", () => void runAccept());
   document.getElementById("regen-btn")?.addEventListener("click", () => void runGenerate());
@@ -307,13 +351,15 @@ function renderSidebar() {
 }
 
 async function placeSelected() {
-  if (!session || !selectedGalleryId || !presets) return;
+  if (!session || !selectedGalleryId || !presets || placing) return;
   const fp = scene.getSelectedFootprint();
-  if (!fp) {
-    alert("Select a footprint on the plot first.");
+  if (!fp) return;
+  if (!scene.isCurrentFootprintLegal()) {
+    scene.flashIllegalFootprint();
     return;
   }
   const preset = presets.presets.find((p) => p.id === selectedPresetId)!;
+  placing = true;
   try {
     const { plotId } = await plotIdBody();
     await placeGallery({
@@ -331,11 +377,15 @@ async function placeSelected() {
       collectible: Boolean(preset.can_be_collectible),
       editionSize: Boolean(preset.can_be_collectible) ? 5 : undefined,
     });
+    // Stay selected for stamp-again; clear cell so ghost waits for next hover.
     scene.setFootprintPreview(null);
+    enterPlaceModeForSelection();
     await refreshPlacements();
     renderSidebar();
-  } catch (e) {
-    alert(String(e));
+  } catch {
+    scene.flashIllegalFootprint();
+  } finally {
+    placing = false;
   }
 }
 
