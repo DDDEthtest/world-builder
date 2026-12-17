@@ -34,6 +34,47 @@ export function interiorEntryCell(interiorW: number, _interiorD: number): Cell {
   return { gx: Math.floor(interiorW / 2), gy: 0 };
 }
 
+export function sameCell(a: Cell, b: Cell): boolean {
+  return a.gx === b.gx && a.gy === b.gy;
+}
+
+export function cellInFootprint(cell: Cell, p: PlacementLike): boolean {
+  return (
+    cell.gx >= p.gx &&
+    cell.gx < p.gx + p.w &&
+    cell.gy >= p.gy &&
+    cell.gy < p.gy + p.d
+  );
+}
+
+/** Building whose outside door cell matches `cell`, if any. */
+export function buildingAtDoorOutside(
+  placements: PlacementLike[],
+  cell: Cell,
+): PlacementLike | undefined {
+  for (const p of placements) {
+    if (!p.isBuilding) continue;
+    const door = p.doorOutside ?? buildingDoorOutside(p);
+    if (sameCell(door, cell)) return p;
+  }
+  return undefined;
+}
+
+/**
+ * Preferred cell just outside a building door after exiting (one step further
+ * along +gy), falling back to the door cell when that would leave the grid.
+ */
+export function exitStandCell(building: PlacementLike, grid: GridSize): Cell {
+  const door = building.doorOutside ?? buildingDoorOutside(building);
+  const further = { gx: door.gx, gy: door.gy + 1 };
+  if (further.gy < grid.depth) return further;
+  return door;
+}
+
+/**
+ * Solid occupancy map: cells covered by blocking placements are non-walkable.
+ * Building door-outside cells stay walkable (portal pads).
+ */
 export function walkableCells(
   grid: GridSize,
   placements: PlacementLike[],
