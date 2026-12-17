@@ -1,0 +1,10 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Bootstrap stub: deny all client access until Functions + real rules land.
+    // Credits, claims, and generations must never be client-writable.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
