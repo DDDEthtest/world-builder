@@ -15,12 +15,15 @@ import {
   TILE_HALF_W,
   avatarDrawIndex,
   buildingAtDoorOutside,
+  buildingCoveringCell,
   buildingDoorOutside,
   cellInFootprint,
+  cellsCovered,
   compareDepth,
   exitStandCell,
   facingFromStep,
   gridToScreen,
+  inContactWithBuilding,
   interiorEntryCell,
   placementLegal,
   screenToGrid,
@@ -32,6 +35,13 @@ import {
   type PlacementLike,
 } from "@iso/shared";
 import { assetUrl } from "./api";
+
+/** Slate pad under blocking footprints (not green / place-ghost terracotta). */
+const BLOCK_TINT = 0x5a6b82;
+const BLOCK_TINT_ALPHA = 0.3;
+/** Soft-blue portal clue on door-outside (and optional interior entry). */
+const PORTAL_CUE = 0x6ba3c9;
+const PORTAL_CUE_ALPHA = 0.45;
 
 export type ScenePlacement = PlacementLike & {
   id: string;
@@ -56,12 +66,16 @@ export type FootprintPreviewMeta = {
   h: number;
 };
 
+export type EnterContactReason = "door" | "bump" | "click";
+
 export type PlotSceneCallbacks = {
   onHoverCell?: (cell: Cell | null) => void;
   onSelectPlacement?: (p: ScenePlacement | null) => void;
   onPlaceAtFootprint?: (fp: { cell: Cell; w: number; d: number }) => void;
   onEnterBuilding?: (building: ScenePlacement) => void;
   onExitInterior?: () => void;
+  /** First-contact enter gate — UI shows Enter/Cancel. */
+  onRequestEnter?: (building: ScenePlacement, reason: EnterContactReason) => void;
 };
 
 type Facing = "down-left" | "down-right" | "up-left" | "up-right";
@@ -72,6 +86,10 @@ export class PlotScene {
   app: Application;
   world = new Container();
   groundLayer = new Container();
+  /** Slate pads under blocking footprints (between ground and entities). */
+  blockTintLayer = new Container();
+  /** Soft portal clues (door-outside / interior entry). */
+  portalCueLayer = new Container();
   entityLayer = new Container();
   overlayLayer = new Container();
   avatar!: Sprite;
@@ -102,6 +120,10 @@ export class PlotScene {
   private readonly viewMargin = 0.18;
   private lastScreenW = 0;
   private lastScreenH = 0;
+  /** Per-building enter memory for this plot visit. */
+  private enterMemory = new Map<string, "accepted" | "declined-in-contact">();
+  /** True while Enter/Cancel modal is open — blocks locomotion / re-prompts. */
+  enterPromptOpen = false;
   callbacks: PlotSceneCallbacks;
 
   constructor(private host: HTMLElement, callbacks: PlotSceneCallbacks = {}) {
@@ -120,7 +142,13 @@ export class PlotScene {
     });
     this.host.appendChild(this.app.canvas);
 
-    this.world.addChild(this.groundLayer, this.entityLayer, this.overlayLayer);
+    this.world.addChild(
+      this.groundLayer,
+      this.blockTintLayer,
+      this.portalCueLayer,
+      this.entityLayer,
+      this.overlayLayer,
+    );
     this.app.stage.addChild(this.world);
 
     try {
@@ -219,10 +247,14 @@ export class PlotScene {
     this.placements = list.filter((p) =>
       this.mode === "plot" ? p.space === "plot" : p.space === "interior" && p.buildingPlacementId === this.activeBuilding?.id,
     );
+    this.redrawBlockTints();
+    this.redrawPortalCues();
     await this.redrawEntities();
   }
 
   async enterBuilding(building: ScenePlacement) {
+    this.enterPromptOpen = false;
+    this.enterMemory.set(building.id, "accepted");
     this.mode = "interior";
     this.activeBuilding = building;
     this.grid = {
@@ -233,6 +265,8 @@ export class PlotScene {
     this.avatarCell = { ...this.entrance };
     this.path = [];
     this.drawGround();
+    this.redrawBlockTints();
+    this.redrawPortalCues();
     this.centerOnEntrance();
     this.callbacks.onEnterBuilding?.(building);
   }
@@ -251,8 +285,112 @@ export class PlotScene {
     }
     this.path = [];
     this.drawGround();
+    this.redrawBlockTints();
+    this.redrawPortalCues();
     this.centerOnCell(this.avatarCell);
     this.callbacks.onExitInterior?.();
+  }
+
+  /** Confirm Enter from the first-contact modal. */
+  confirmEnter(building: ScenePlacement) {
+    this.enterPromptOpen = false;
+    this.enterMemory.set(building.id, "accepted");
+    void this.enterBuilding(building);
+  }
+
+  /** Cancel from the first-contact modal — suppress while still in contact. */
+  declineEnter(building: ScenePlacement) {
+    this.enterPromptOpen = false;
+    this.enterMemory.set(building.id, "declined-in-contact");
+  }
+
+  private fillCellDiamond(
+    g: Graphics,
+    cell: Cell,
+    color: number,
+    alpha: number,
+    strokeWidth = 1,
+  ) {
+    const { sx, sy } = gridToScreen(cell.gx, cell.gy);
+    g.moveTo(sx, sy)
+      .lineTo(sx + 32, sy + 16)
+      .lineTo(sx, sy + 32)
+      .lineTo(sx - 32, sy + 16)
+      .closePath()
+      .fill({ color, alpha })
+      .stroke({ width: strokeWidth, color, alpha: Math.min(1, alpha + 0.2) });
+  }
+
+  /** Slate pads for blocking footprints (skip door-outside portal pads). */
+  private redrawBlockTints() {
+    this.blockTintLayer.removeChildren();
+    const g = new Graphics();
+    const doorKeys = new Set<string>();
+    for (const p of this.placements) {
+      if (!p.isBuilding) continue;
+      const door = p.doorOutside ?? buildingDoorOutside(p);
+      doorKeys.add(`${door.gx},${door.gy}`);
+    }
+    if (this.mode === "interior") {
+      doorKeys.add(`${this.entrance.gx},${this.entrance.gy}`);
+    }
+    for (const p of this.placements) {
+      if (!p.blocksMovement) continue;
+      for (const c of cellsCovered(p)) {
+        if (doorKeys.has(`${c.gx},${c.gy}`)) continue;
+        this.fillCellDiamond(g, c, BLOCK_TINT, BLOCK_TINT_ALPHA);
+      }
+    }
+    this.blockTintLayer.addChild(g);
+  }
+
+  /** Soft-blue cue on door-outside (plot) or interior entry (inside). */
+  private redrawPortalCues() {
+    this.portalCueLayer.removeChildren();
+    const g = new Graphics();
+    if (this.mode === "plot") {
+      for (const p of this.placements) {
+        if (!p.isBuilding) continue;
+        const door = p.doorOutside ?? buildingDoorOutside(p);
+        this.fillCellDiamond(g, door, PORTAL_CUE, PORTAL_CUE_ALPHA, 2);
+      }
+    } else {
+      this.fillCellDiamond(g, this.entrance, PORTAL_CUE, PORTAL_CUE_ALPHA, 2);
+    }
+    this.portalCueLayer.addChild(g);
+  }
+
+  private clearStaleEnterDeclines() {
+    for (const [id, state] of [...this.enterMemory.entries()]) {
+      if (state !== "declined-in-contact") continue;
+      const building = this.placements.find((p) => p.id === id);
+      if (!building || !inContactWithBuilding(this.avatarCell, building)) {
+        this.enterMemory.delete(id);
+      }
+    }
+  }
+
+  /**
+   * Gate enter behind first-contact popup. Door paths auto-enter after Accept;
+   * wall bumps only prompt (never phase through walls after Accept).
+   */
+  private requestEnter(building: ScenePlacement, reason: EnterContactReason): boolean {
+    if (!building.isBuilding) return false;
+    this.clearStaleEnterDeclines();
+    const state = this.enterMemory.get(building.id);
+    if (state === "accepted") {
+      if (reason === "bump") return false;
+      void this.enterBuilding(building);
+      return true;
+    }
+    if (this.enterPromptOpen) return false;
+    if (state === "declined-in-contact" && inContactWithBuilding(this.avatarCell, building)) {
+      return false;
+    }
+    this.enterPromptOpen = true;
+    this.path = [];
+    this.callbacks.onRequestEnter?.(building, reason);
+    return true;
   }
 
   private drawGround() {
@@ -459,14 +597,15 @@ export class PlotScene {
   }
 
   /**
-   * After arriving on a cell by walking: auto enter/exit portals.
+   * After arriving on a cell by walking: auto enter/exit portals (gated by first-contact).
    * Not called when enter/exit *places* the avatar (avoids instant bounce).
    */
   private afterArriveAtCell(): void {
+    this.clearStaleEnterDeclines();
     if (this.mode === "plot") {
       const building = buildingAtDoorOutside(this.placements, this.avatarCell);
       if (building) {
-        void this.enterBuilding(building as ScenePlacement);
+        this.requestEnter(building as ScenePlacement, "door");
         return;
       }
     } else if (sameCell(this.avatarCell, this.entrance)) {
@@ -481,8 +620,7 @@ export class PlotScene {
     if (this.mode !== "plot") return false;
     const building = buildingAtDoorOutside(this.placements, this.avatarCell);
     if (!building || !cellInFootprint(next, building)) return false;
-    void this.enterBuilding(building as ScenePlacement);
-    return true;
+    return this.requestEnter(building as ScenePlacement, "door");
   }
 
   private bindInput() {
@@ -533,11 +671,11 @@ export class PlotScene {
         return;
       }
 
-      // Click door / interior entry (walk-onto still works via tryStep).
+      // Click door / interior entry (first-contact gate on enter; auto-exit indoors).
       if (this.mode === "plot") {
         const building = buildingAtDoorOutside(this.placements, cell);
         if (building) {
-          void this.enterBuilding(building as ScenePlacement);
+          this.requestEnter(building as ScenePlacement, "click");
           return;
         }
       } else if (sameCell(cell, this.entrance)) {
@@ -577,6 +715,7 @@ export class PlotScene {
   private onKeyDown(e: KeyboardEvent) {
     if (!this.isArrowKey(e.key)) return;
     if (this.isTypingTarget(e.target)) return;
+    if (this.enterPromptOpen) return;
     // Arrows stay usable during place-mode (ghost follows cursor independently).
     e.preventDefault();
     if (e.repeat) return;
@@ -597,9 +736,10 @@ export class PlotScene {
 
   /**
    * One grid-axis step; clears click path. Returns whether the cell changed.
-   * Solids bump in place (facing still updates). Walking onto a door/entry portals.
+   * Solids bump in place (facing still updates). First building touch → enter popup.
    */
   private tryStep(delta: Cell): boolean {
+    if (this.enterPromptOpen) return false;
     this.path = [];
     const next = { gx: this.avatarCell.gx + delta.gx, gy: this.avatarCell.gy + delta.gy };
     this.facing = facingFromStep(this.avatarCell, next);
@@ -607,7 +747,19 @@ export class PlotScene {
     const key = `${next.gx},${next.gy}`;
     if (!walkable.has(key)) {
       // On door pad, stepping into the building footprint enters (re-enter after exit).
-      if (this.tryEnterFromDoorBump(next)) return true;
+      if (this.tryEnterFromDoorBump(next)) {
+        this.syncAvatarSprite();
+        this.ensureAvatarVisible();
+        // true only if we actually entered (popup still leaves us on the plot).
+        return this.mode === "interior";
+      }
+      // First wall bump against a building → Enter/Cancel (does not walk into solids).
+      if (this.mode === "plot") {
+        const building = buildingCoveringCell(this.placements, next);
+        if (building) {
+          this.requestEnter(building as ScenePlacement, "bump");
+        }
+      }
       this.syncAvatarSprite();
       this.ensureAvatarVisible();
       return false;
@@ -681,6 +833,8 @@ export class PlotScene {
 
     this.moveCooldown -= this.app.ticker.deltaMS;
     if (this.moveCooldown > 0) return;
+
+    if (this.enterPromptOpen) return;
 
     if (this.lastArrow && this.pressedArrows.has(this.lastArrow)) {
       this.moveCooldown = 120;

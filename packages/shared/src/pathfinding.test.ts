@@ -6,8 +6,10 @@ import {
   walkableCells,
   buildingDoorOutside,
   buildingAtDoorOutside,
+  buildingCoveringCell,
   cellInFootprint,
   exitStandCell,
+  inContactWithBuilding,
 } from "./pathfinding.js";
 import { placementLegal, defaultPlotEntrance } from "./placement.js";
 
@@ -74,6 +76,25 @@ describe("pathfinding + placement", () => {
     assert.equal(walkable.has(`${building.gx},${building.gy}`), false);
     assert.equal(buildingAtDoorOutside([building], door), building);
     assert.equal(buildingAtDoorOutside([building], { gx: door.gx + 1, gy: door.gy }), undefined);
+  });
+
+  it("buildingCoveringCell and inContactWithBuilding", () => {
+    const building = {
+      gx: 5,
+      gy: 5,
+      w: 10,
+      d: 10,
+      blocksMovement: true,
+      isBuilding: true,
+    };
+    const door = buildingDoorOutside(building);
+    assert.equal(buildingCoveringCell([building], { gx: 7, gy: 7 }), building);
+    assert.equal(buildingCoveringCell([building], door), undefined);
+    assert.equal(inContactWithBuilding(door, building), true);
+    assert.equal(inContactWithBuilding({ gx: building.gx - 1, gy: building.gy }, building), true);
+    // One step past door (exit stand) is not footprint-adjacent.
+    assert.equal(inContactWithBuilding({ gx: door.gx, gy: door.gy + 1 }, building), false);
+    assert.equal(inContactWithBuilding({ gx: 0, gy: 0 }, building), false);
   });
 
   it("exitStandCell prefers one step past the door", () => {
