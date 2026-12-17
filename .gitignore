@@ -1,0 +1,16 @@
+node_modules/
+dist/
+build/
+.env
+.env.local
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+.DS_Store
+apps/api/data/
+apps/web/dist/
+coverage/
+.turbo/
+*.log
+*.tsbuildinfo

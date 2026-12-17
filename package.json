@@ -1,0 +1,20 @@
+{
+  "name": "isometric-pilot",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @iso/shared && npm run build -w @iso/api && npm run build -w @iso/web",
+    "dev": "npm run build -w @iso/shared && concurrently -n api,web -c blue,green \"npm run dev -w @iso/api\" \"npm run dev -w @iso/web\"",
+    "test": "npm run test -w @iso/shared && npm run test -w @iso/api",
+    "seed": "npm run seed -w @iso/api",
+    "lint": "tsc -b"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.2"
+  }
+}

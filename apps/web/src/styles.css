@@ -1,0 +1,201 @@
+:root {
+  --bg0: #1a2f28;
+  --bg1: #243b32;
+  --panel: rgba(250, 246, 236, 0.94);
+  --ink: #1f2a24;
+  --muted: #5c6b62;
+  --accent: #c45c26;
+  --accent-2: #2f6f5e;
+  --line: rgba(31, 42, 36, 0.12);
+  --shadow: 0 18px 50px rgba(10, 20, 16, 0.28);
+  font-family: "Nunito", system-ui, sans-serif;
+  color: var(--ink);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  background:
+    radial-gradient(1200px 700px at 10% -10%, #3d6b56 0%, transparent 55%),
+    radial-gradient(900px 600px at 100% 0%, #8b5a3c 0%, transparent 45%),
+    linear-gradient(160deg, var(--bg0), var(--bg1));
+}
+
+#topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 1.25rem;
+  color: #f6f1e7;
+}
+
+.brand {
+  font-family: "Fraunces", Georgia, serif;
+  font-size: 1.45rem;
+  letter-spacing: 0.02em;
+}
+
+main {
+  display: grid;
+  grid-template-columns: 1fr 320px;
+  gap: 1rem;
+  height: calc(100% - 56px);
+  padding: 0 1rem 1rem;
+}
+
+#game-root {
+  position: relative;
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: var(--shadow);
+  background: #6f9e78;
+  min-height: 480px;
+}
+
+#game-root canvas {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+
+#sidebar {
+  background: var(--panel);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+  padding: 1rem;
+  overflow: auto;
+}
+
+h2,
+h3 {
+  font-family: "Fraunces", Georgia, serif;
+  margin: 0 0 0.5rem;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #fff8f2;
+  padding: 0.55rem 0.85rem;
+  font-weight: 700;
+}
+
+button.secondary {
+  background: var(--accent-2);
+}
+
+button.ghost {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.row {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.field input,
+.field textarea,
+.field select {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.5rem 0.65rem;
+  background: #fff;
+}
+
+.gallery {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.gallery button {
+  background: #fff;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 0.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  align-items: center;
+}
+
+.gallery img {
+  width: 100%;
+  height: 64px;
+  object-fit: contain;
+  image-rendering: auto;
+}
+
+.panel-block {
+  border-top: 1px solid var(--line);
+  padding-top: 0.85rem;
+  margin-top: 0.85rem;
+}
+
+.pill {
+  display: inline-block;
+  background: #efe6d6;
+  border-radius: 999px;
+  padding: 0.15rem 0.55rem;
+  font-size: 0.8rem;
+}
+
+.inventory-item {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.inventory-item img {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+}
+
+@media (max-width: 900px) {
+  main {
+    grid-template-columns: 1fr;
+    grid-template-rows: 55vh auto;
+  }
+}

@@ -1,0 +1,431 @@
+import {
+  acceptGeneration,
+  assetUrl,
+  collect,
+  generate,
+  getCredits,
+  getInventory,
+  getPlot,
+  getPlotBySlug,
+  getPresets,
+  login,
+  placeGallery,
+  removePlacement,
+  type Session,
+} from "./api";
+import { PlotScene, type ScenePlacement } from "./plotScene";
+
+const sessionEl = document.getElementById("session")!;
+const sidebar = document.getElementById("sidebar")!;
+const gameRoot = document.getElementById("game-root")!;
+
+let session: Session | null = null;
+let presets: Awaited<ReturnType<typeof getPresets>> | null = null;
+let scene: PlotScene;
+let allPlacements: ScenePlacement[] = [];
+let selectedPresetId = "preset_building";
+let selectedGalleryId: string | null = null;
+let pendingGeneration: { id: string; previewUrl: string } | null = null;
+let visitMode = false;
+
+const params = new URLSearchParams(location.search);
+const visitSlug = params.get("plot");
+
+async function boot() {
+  scene = new PlotScene(gameRoot, {
+    onSelectPlacement: (p) => {
+      if (!p) return;
+      void onPlacementClicked(p);
+    },
+    onEnterBuilding: async () => {
+      await refreshPlacements();
+      renderSidebar();
+    },
+    onExitInterior: async () => {
+      await refreshPlacements();
+      renderSidebar();
+    },
+  });
+  await scene.init();
+
+  if (visitSlug) {
+    renderLogin(true);
+  } else {
+    renderLogin(false);
+  }
+}
+
+function renderLogin(visiting: boolean) {
+  sidebar.innerHTML = `
+    <div class="stack">
+      <h2>${visiting ? "Visit a plot" : "Sign in"}</h2>
+      <p class="muted">${visiting ? "Sign in to walk and collect. Building is owner-only." : "Email is your pilot identity. New players get a 50×50 plot and 30 credits."}</p>
+      <label class="field">Email
+        <input id="email" type="email" placeholder="you@example.com" value="tester@example.com" />
+      </label>
+      <label class="field">Display name
+        <input id="name" type="text" placeholder="Optional" />
+      </label>
+      <button id="login-btn">${visiting ? "Enter plot" : "Open my plot"}</button>
+    </div>
+  `;
+  document.getElementById("login-btn")!.onclick = async () => {
+    const email = (document.getElementById("email") as HTMLInputElement).value;
+    const displayName = (document.getElementById("name") as HTMLInputElement).value;
+    session = await login(email, displayName || undefined);
+    sessionEl.innerHTML = `<span class="pill">${session.userId}</span> · <span id="credits">${session.credits}</span> credits`;
+    if (visiting && visitSlug) {
+      visitMode = true;
+      const data = await getPlotBySlug(visitSlug);
+      scene.setOwner(data.plot.owner_id === session.userId);
+      await loadPlotData(data);
+    } else {
+      visitMode = false;
+      scene.setOwner(true);
+      const data = await getPlot(session.plotId);
+      await loadPlotData(data);
+    }
+    presets = await getPresets();
+    renderSidebar();
+  };
+}
+
+async function loadPlotData(data: { plot: Record<string, unknown>; placements: Array<Record<string, unknown>> }) {
+  allPlacements = data.placements.map(mapPlacement);
+  await scene.setPlacements(allPlacements);
+}
+
+function mapPlacement(p: Record<string, unknown>): ScenePlacement {
+  return {
+    id: String(p.id),
+    designId: String(p.design_id),
+    gx: Number(p.gx),
+    gy: Number(p.gy),
+    w: Number(p.w),
+    d: Number(p.d),
+    h: Number(p.h),
+    blocksMovement: Boolean(p.blocks_movement),
+    isBuilding: p.kind === "building",
+    imageUrl: String(p.imageUrl),
+    interiorImageUrl: (p.interiorImageUrl as string) || null,
+    collectible: Boolean(p.collectible),
+    editionSize: (p.edition_size as number) ?? null,
+    stockLeft: Number(p.stock_left ?? 0),
+    space: p.space as "plot" | "interior",
+    buildingPlacementId: (p.building_placement_id as string) || null,
+    presetName: String(p.preset_name || ""),
+    hasInterior: Boolean(p.has_interior),
+    interiorW: Number(p.interior_w || 8),
+    interiorD: Number(p.interior_d || 8),
+    kind: String(p.kind),
+  };
+}
+
+async function refreshPlacements() {
+  if (!session) return;
+  const plotId = visitMode && visitSlug
+    ? String((await getPlotBySlug(visitSlug)).plot.id)
+    : session.plotId;
+  const data = visitMode && visitSlug ? await getPlotBySlug(visitSlug) : await getPlot(plotId);
+  allPlacements = data.placements.map(mapPlacement);
+  await scene.setPlacements(allPlacements);
+  if (session) {
+    session.credits = await getCredits(session.userId);
+    const el = document.getElementById("credits");
+    if (el) el.textContent = String(session.credits);
+  }
+}
+
+function renderSidebar() {
+  if (!session || !presets) return;
+  const isOwner = !visitMode || true;
+  const canBuild = scene.isOwner && !visitMode;
+
+  const preset = presets.presets.find((p) => p.id === selectedPresetId)!;
+  const gallery = presets.gallery.filter((g) => g.preset_id === selectedPresetId);
+
+  const shareUrl = `${location.origin}${location.pathname}?plot=${session.shareSlug}`;
+
+  sidebar.innerHTML = `
+    <div class="stack">
+      <h2>${visitMode ? "Visiting" : "Build"}</h2>
+      <p class="muted">${scene.mode === "interior" ? "Inside a building — click the entry cell to leave." : "Click to walk. Shift-drag to pan. Wheel to zoom."}</p>
+      ${canBuild ? `
+      <div class="panel-block stack">
+        <h3>Place element</h3>
+        <label class="field">Preset
+          <select id="preset">
+            ${presets.presets.map((p) => `<option value="${p.id}" ${p.id === selectedPresetId ? "selected" : ""}>${p.name}</option>`).join("")}
+          </select>
+        </label>
+        <div class="gallery" id="gallery">
+          ${gallery
+            .filter((g) => g.gallery_kind !== "interior")
+            .map(
+              (g) => `
+            <button data-gal="${g.id}" class="${selectedGalleryId === g.id ? "secondary" : "ghost"}">
+              <img src="${assetUrl(g.url)}" alt="${g.label}" />
+              <span>${g.label}</span>
+            </button>`,
+            )
+            .join("")}
+        </div>
+        <button id="footprint-btn" class="secondary">Select footprint on plot</button>
+        <button id="place-btn" ${selectedGalleryId ? "" : "disabled"}>Place gallery art</button>
+        <label class="field">Or prompt
+          <textarea id="prompt" rows="3" placeholder="a two-storey cottage..."></textarea>
+        </label>
+        <button id="gen-btn">Generate (1 credit)</button>
+        ${
+          pendingGeneration
+            ? `<div class="stack"><img src="${assetUrl(pendingGeneration.previewUrl)}" style="width:100%;background:#ddd;border-radius:8px"/>
+               <div class="row">
+                 <button id="accept-btn">Accept</button>
+                 <button id="regen-btn" class="secondary">Regenerate</button>
+               </div>
+               ${
+                 preset.can_be_collectible
+                   ? `<label class="field">Edition size (1–10)
+                        <input id="edition" type="number" min="1" max="10" value="5"/>
+                      </label>
+                      <label class="row"><input id="collectible" type="checkbox" checked/> Collectible</label>`
+                   : ""
+               }
+               </div>`
+            : ""
+        }
+      </div>` : ""}
+      <div class="panel-block stack">
+        <h3>Share</h3>
+        <p class="muted">Others open this link to visit.</p>
+        <input readonly value="${shareUrl}" onclick="this.select()" />
+      </div>
+      <div class="panel-block stack" id="inventory-panel">
+        <h3>Inventory</h3>
+        <div id="inventory" class="muted">Loading…</div>
+      </div>
+      ${scene.mode === "interior" ? `<button id="exit-btn" class="ghost">Exit building</button>` : ""}
+    </div>
+  `;
+
+  void isOwner;
+  document.getElementById("preset")?.addEventListener("change", (e) => {
+    selectedPresetId = (e.target as HTMLSelectElement).value;
+    selectedGalleryId = null;
+    pendingGeneration = null;
+    const p = presets!.presets.find((x) => x.id === selectedPresetId)!;
+    const w = Number(p.min_w);
+    const d = Number(p.min_d);
+    scene.setFootprintPreview({ w, d });
+    renderSidebar();
+  });
+
+  document.querySelectorAll("[data-gal]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectedGalleryId = (btn as HTMLElement).dataset.gal || null;
+      renderSidebar();
+    });
+  });
+
+  document.getElementById("footprint-btn")?.addEventListener("click", () => {
+    const p = presets!.presets.find((x) => x.id === selectedPresetId)!;
+    scene.setFootprintPreview({ w: Number(p.min_w), d: Number(p.min_d) });
+  });
+
+  document.getElementById("place-btn")?.addEventListener("click", () => void placeSelected());
+  document.getElementById("gen-btn")?.addEventListener("click", () => void runGenerate());
+  document.getElementById("accept-btn")?.addEventListener("click", () => void runAccept());
+  document.getElementById("regen-btn")?.addEventListener("click", () => void runGenerate());
+  document.getElementById("exit-btn")?.addEventListener("click", () => {
+    scene.exitInterior();
+  });
+
+  void refreshInventory();
+}
+
+async function placeSelected() {
+  if (!session || !selectedGalleryId || !presets) return;
+  const fp = scene.getSelectedFootprint();
+  if (!fp) {
+    alert("Select a footprint on the plot first.");
+    return;
+  }
+  const preset = presets.presets.find((p) => p.id === selectedPresetId)!;
+  try {
+    const { plotId } = await plotIdBody();
+    await placeGallery({
+      userId: session.userId,
+      plotId,
+      presetId: selectedPresetId,
+      galleryImageId: selectedGalleryId,
+      gx: fp.cell.gx,
+      gy: fp.cell.gy,
+      w: fp.w,
+      d: fp.d,
+      h: Number(preset.height),
+      space: scene.mode,
+      buildingPlacementId: scene.activeBuilding?.id,
+      collectible: Boolean(preset.can_be_collectible),
+      editionSize: Boolean(preset.can_be_collectible) ? 5 : undefined,
+    });
+    scene.setFootprintPreview(null);
+    await refreshPlacements();
+    renderSidebar();
+  } catch (e) {
+    alert(String(e));
+  }
+}
+
+async function plotIdBody() {
+  if (!session) throw new Error("no session");
+  if (visitMode && visitSlug) {
+    const data = await getPlotBySlug(visitSlug);
+    return { plotId: String(data.plot.id) };
+  }
+  return { plotId: session.plotId };
+}
+
+async function runGenerate() {
+  if (!session || !presets) return;
+  const fp = scene.getSelectedFootprint();
+  if (!fp) {
+    alert("Select a footprint first.");
+    return;
+  }
+  const preset = presets.presets.find((p) => p.id === selectedPresetId)!;
+  const prompt = (document.getElementById("prompt") as HTMLTextAreaElement | null)?.value || "";
+  try {
+    const res = await generate({
+      userId: session.userId,
+      ...(await plotIdBody()),
+      presetId: selectedPresetId,
+      gx: fp.cell.gx,
+      gy: fp.cell.gy,
+      w: fp.w,
+      d: fp.d,
+      h: Number(preset.height),
+      space: scene.mode,
+      buildingPlacementId: scene.activeBuilding?.id,
+      prompt,
+    });
+    pendingGeneration = { id: res.generationId, previewUrl: res.previewUrl };
+    session.credits = await getCredits(session.userId);
+    renderSidebar();
+  } catch (e) {
+    alert(String(e));
+  }
+}
+
+async function runAccept() {
+  if (!session || !pendingGeneration || !presets) return;
+  const preset = presets.presets.find((p) => p.id === selectedPresetId)!;
+  const collectibleEl = document.getElementById("collectible") as HTMLInputElement | null;
+  const editionEl = document.getElementById("edition") as HTMLInputElement | null;
+  try {
+    const result = await acceptGeneration({
+      userId: session.userId,
+      generationId: pendingGeneration.id,
+      collectible: collectibleEl?.checked,
+      editionSize: editionEl ? Number(editionEl.value) : undefined,
+    });
+
+    // Buildings: generate interior after exterior accept
+    if (preset.kind === "building") {
+      const interiorPrompt =
+        (document.getElementById("prompt") as HTMLTextAreaElement | null)?.value ||
+        "warm wooden room";
+      const buildingPlacement = result.placementId;
+      await refreshPlacements();
+      const placed = allPlacements.find((p) => p.id === buildingPlacement);
+      const genInt = await generate({
+        userId: session.userId,
+        ...(await plotIdBody()),
+        presetId: selectedPresetId,
+        gx: 0,
+        gy: 0,
+        w: Number(preset.interior_w || 8),
+        d: Number(preset.interior_d || 8),
+        h: 4,
+        space: "plot",
+        prompt: interiorPrompt,
+        forInterior: true,
+        exteriorImageHash: placed ? undefined : undefined,
+      });
+      if (genInt.validationOk) {
+        // Accept interior as image attach (not a placement)
+        const hash = genInt.previewUrl.split("/").pop()?.replace(".png", "");
+        if (hash) {
+          await fetch("/api/designs/interior", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              userId: session.userId,
+              designId: result.designId,
+              interiorHash: hash,
+            }),
+          });
+        }
+      }
+    }
+
+    pendingGeneration = null;
+    scene.setFootprintPreview(null);
+    await refreshPlacements();
+    renderSidebar();
+  } catch (e) {
+    alert(String(e));
+  }
+}
+
+async function onPlacementClicked(p: ScenePlacement) {
+  if (!session) return;
+  if (p.collectible && (visitMode || true)) {
+    const ok = confirm(`Collect a copy of this ${p.presetName || "item"}?`);
+    if (!ok) return;
+    try {
+      await collect({
+        userId: session.userId,
+        designId: p.designId,
+        ...(await plotIdBody()),
+        avatarGx: scene.avatarCell.gx,
+        avatarGy: scene.avatarCell.gy,
+      });
+      await refreshPlacements();
+      await refreshInventory();
+    } catch (e) {
+      alert(String(e));
+    }
+    return;
+  }
+  if (scene.isOwner && !visitMode) {
+    const ok = confirm("Remove this placement?");
+    if (!ok) return;
+    await removePlacement(p.id, session.userId);
+    await refreshPlacements();
+  }
+}
+
+async function refreshInventory() {
+  if (!session) return;
+  const box = document.getElementById("inventory");
+  if (!box) return;
+  const inv = await getInventory(session.userId);
+  if (!inv.items.length) {
+    box.innerHTML = `<span class="muted">No copies yet.</span>`;
+    return;
+  }
+  box.innerHTML = inv.items
+    .map(
+      (i) => `
+    <div class="inventory-item">
+      <img src="${assetUrl(String(i.imageUrl))}" alt="" />
+      <div>
+        <div>#${i.serial} of ${i.edition_size}</div>
+        <div class="muted">by ${i.creator_name}</div>
+      </div>
+    </div>`,
+    )
+    .join("");
+}
+
+void boot();

@@ -1,0 +1,415 @@
+import {
+  Application,
+  Container,
+  FederatedPointerEvent,
+  Graphics,
+  Sprite,
+  Text,
+  Texture,
+} from "pixi.js";
+import {
+  PLOT_SIZE,
+  astar,
+  buildingDoorOutside,
+  compareDepth,
+  facingFromStep,
+  gridToScreen,
+  interiorEntryCell,
+  screenToGrid,
+  spriteAnchor,
+  walkableCells,
+  type Cell,
+  type PlacementLike,
+} from "@iso/shared";
+import { assetUrl } from "./api";
+
+export type ScenePlacement = PlacementLike & {
+  id: string;
+  designId: string;
+  imageUrl: string;
+  interiorImageUrl?: string | null;
+  collectible?: boolean;
+  editionSize?: number | null;
+  stockLeft?: number;
+  space: "plot" | "interior";
+  buildingPlacementId?: string | null;
+  presetName?: string;
+  hasInterior?: boolean;
+  interiorW?: number;
+  interiorD?: number;
+  kind?: string;
+};
+
+export type PlotSceneCallbacks = {
+  onHoverCell?: (cell: Cell | null) => void;
+  onSelectPlacement?: (p: ScenePlacement | null) => void;
+  onEnterBuilding?: (building: ScenePlacement) => void;
+  onExitInterior?: () => void;
+};
+
+type Facing = "down-left" | "down-right" | "up-left" | "up-right";
+
+export class PlotScene {
+  app: Application;
+  world = new Container();
+  groundLayer = new Container();
+  entityLayer = new Container();
+  overlayLayer = new Container();
+  avatar!: Sprite;
+  placements: ScenePlacement[] = [];
+  mode: "plot" | "interior" = "plot";
+  activeBuilding: ScenePlacement | null = null;
+  grid = { width: PLOT_SIZE, depth: PLOT_SIZE };
+  entrance: Cell = { gx: Math.floor(PLOT_SIZE / 2), gy: PLOT_SIZE - 1 };
+  avatarCell: Cell;
+  path: Cell[] = [];
+  facing: Facing = "down-left";
+  zoom = 1;
+  isOwner = true;
+  footprintPreview: { w: number; d: number } | null = null;
+  selectedFootprintCell: Cell | null = null;
+  private dragging = false;
+  private lastPan = { x: 0, y: 0 };
+  private groundTex: Texture | null = null;
+  private stockLabels = new Map<string, Text>();
+  callbacks: PlotSceneCallbacks;
+
+  constructor(private host: HTMLElement, callbacks: PlotSceneCallbacks = {}) {
+    this.callbacks = callbacks;
+    this.app = new Application();
+    this.avatarCell = { ...this.entrance };
+  }
+
+  async init() {
+    await this.app.init({
+      backgroundAlpha: 0,
+      antialias: true,
+      resizeTo: this.host,
+      autoDensity: true,
+      resolution: Math.min(window.devicePixelRatio || 1, 2),
+    });
+    this.host.appendChild(this.app.canvas);
+
+    this.world.addChild(this.groundLayer, this.entityLayer, this.overlayLayer);
+    this.app.stage.addChild(this.world);
+
+    try {
+      this.groundTex = Texture.from("/storage/ground-tile.png");
+    } catch {
+      const g = new Graphics();
+      g.moveTo(32, 0).lineTo(64, 16).lineTo(32, 32).lineTo(0, 16).closePath().fill(0x8fbc8f);
+      this.groundTex = this.app.renderer.generateTexture(g);
+    }
+
+    this.avatar = new Sprite(this.makeAvatarTexture("down-left"));
+    this.avatar.anchor.set(0.5, 1);
+    this.entityLayer.addChild(this.avatar);
+
+    this.centerOnEntrance();
+    this.drawGround();
+    this.bindInput();
+    this.app.ticker.add(() => this.tick());
+  }
+
+  private makeAvatarTexture(facing: Facing): Texture {
+    const g = new Graphics();
+    const lean = facing === "down-right" || facing === "up-right" ? 2 : -2;
+    g.ellipse(32 + lean, 88, 14, 5).fill({ color: 0x000000, alpha: 0.2 });
+    g.circle(32 + lean, 28, 16).fill(0xf0c987).stroke({ width: 1.5, color: 0x5b4636 });
+    g.roundRect(24 + lean, 42, 16, 28, 6).fill(0xf0c987).stroke({ width: 1.5, color: 0x5b4636 });
+    g.roundRect(20 + lean * 1.5, 70, 8, 16, 3).fill(0x6b5344);
+    g.roundRect(36 + lean * 1.5, 70, 8, 16, 3).fill(0x6b5344);
+    return this.app.renderer.generateTexture(g);
+  }
+
+  setOwner(isOwner: boolean) {
+    this.isOwner = isOwner;
+  }
+
+  setFootprintPreview(size: { w: number; d: number } | null) {
+    this.footprintPreview = size;
+    this.redrawOverlay();
+  }
+
+  async setPlacements(list: ScenePlacement[]) {
+    this.placements = list.filter((p) =>
+      this.mode === "plot" ? p.space === "plot" : p.space === "interior" && p.buildingPlacementId === this.activeBuilding?.id,
+    );
+    await this.redrawEntities();
+  }
+
+  async enterBuilding(building: ScenePlacement) {
+    this.mode = "interior";
+    this.activeBuilding = building;
+    this.grid = {
+      width: building.interiorW || 8,
+      depth: building.interiorD || 8,
+    };
+    this.entrance = interiorEntryCell(this.grid.width, this.grid.depth);
+    this.avatarCell = { ...this.entrance };
+    this.path = [];
+    this.drawGround();
+    this.centerOnEntrance();
+    this.callbacks.onEnterBuilding?.(building);
+  }
+
+  exitInterior() {
+    this.mode = "plot";
+    const building = this.activeBuilding;
+    this.activeBuilding = null;
+    this.grid = { width: PLOT_SIZE, depth: PLOT_SIZE };
+    this.entrance = { gx: Math.floor(PLOT_SIZE / 2), gy: PLOT_SIZE - 1 };
+    if (building) {
+      const door = buildingDoorOutside(building);
+      this.avatarCell = door;
+    } else {
+      this.avatarCell = { ...this.entrance };
+    }
+    this.path = [];
+    this.drawGround();
+    this.centerOnCell(this.avatarCell);
+    this.callbacks.onExitInterior?.();
+  }
+
+  private drawGround() {
+    this.groundLayer.removeChildren();
+    for (let gx = 0; gx < this.grid.width; gx++) {
+      for (let gy = 0; gy < this.grid.depth; gy++) {
+        const { sx, sy } = gridToScreen(gx, gy);
+        if (this.groundTex) {
+          const s = new Sprite(this.groundTex);
+          s.anchor.set(0.5, 0);
+          s.position.set(sx, sy);
+          s.eventMode = "none";
+          this.groundLayer.addChild(s);
+        } else {
+          const g = new Graphics();
+          g.moveTo(sx, sy)
+            .lineTo(sx + 32, sy + 16)
+            .lineTo(sx, sy + 32)
+            .lineTo(sx - 32, sy + 16)
+            .closePath()
+            .fill(0x8fbc8f)
+            .stroke({ width: 1, color: 0x6a9a6a, alpha: 0.5 });
+          this.groundLayer.addChild(g);
+        }
+      }
+    }
+
+    // Interior background hint
+    if (this.mode === "interior" && this.activeBuilding?.interiorImageUrl) {
+      const bg = Sprite.from(assetUrl(this.activeBuilding.interiorImageUrl));
+      bg.alpha = 0.85;
+      const origin = gridToScreen(0, 0);
+      bg.position.set(origin.sx - 256, origin.sy - 40);
+      this.groundLayer.addChildAt(bg, 0);
+    }
+  }
+
+  private async redrawEntities() {
+    // keep avatar
+    const avatar = this.avatar;
+    this.entityLayer.removeChildren();
+    this.entityLayer.addChild(avatar);
+    this.stockLabels.clear();
+
+    const sorted = [...this.placements].sort(compareDepth);
+    for (const p of sorted) {
+      const tex = Texture.from(assetUrl(p.imageUrl));
+      const spr = new Sprite(tex);
+      const anchor = spriteAnchor(p.w, p.d, p.h || 1);
+      spr.anchor.set(anchor.ax / Math.max(spr.texture.width, 1), anchor.ay / Math.max(spr.texture.height, 1));
+      // After texture loads, fix anchor using known canvas size
+      const { sx, sy } = gridToScreen(p.gx + p.w, p.gy + p.d);
+      // Anchor maps to (gx+w, gy+d); sprite position at that screen point
+      spr.position.set(sx, sy);
+      // Better: position at footprint origin + use anchor
+      const origin = gridToScreen(p.gx, p.gy);
+      spr.anchor.set(0, 0);
+      // Use documented anchor in pixels relative to sprite
+      const aw = p.w * 32;
+      const ah = 16 * (p.w + p.d) + 32 * (p.h || 1);
+      spr.anchor.set(aw / (p.w + p.d) / 32, 1); // fallback
+      // Position so front corner of footprint sits at grid corner
+      const front = gridToScreen(p.gx + p.w, p.gy + p.d);
+      spr.anchor.set(aw / ((p.w + p.d) * 32), ah / (((p.w + p.d) * 16) + (p.h || 1) * 32));
+      spr.position.set(front.sx, front.sy);
+      spr.eventMode = "static";
+      spr.cursor = "pointer";
+      spr.on("pointertap", (e: FederatedPointerEvent) => {
+        e.stopPropagation();
+        this.callbacks.onSelectPlacement?.(p);
+      });
+      this.entityLayer.addChild(spr);
+
+      if (p.collectible && p.editionSize) {
+        const label = new Text({
+          text: `${p.stockLeft ?? 0} of ${p.editionSize} left`,
+          style: { fontSize: 12, fill: 0x1f2a24, fontFamily: "Nunito" },
+        });
+        label.position.set(front.sx - 30, front.sy - ah - 12);
+        this.entityLayer.addChild(label);
+        this.stockLabels.set(p.id, label);
+      }
+      void origin;
+    }
+    this.syncAvatarSprite();
+  }
+
+  private syncAvatarSprite() {
+    const { sx, sy } = gridToScreen(this.avatarCell.gx + 0.5, this.avatarCell.gy + 0.5);
+    this.avatar.texture = this.makeAvatarTexture(this.facing);
+    this.avatar.position.set(sx, sy + 8);
+    // depth: re-add avatar among entities roughly
+  }
+
+  private currentWalkable() {
+    const blockers = this.placements.filter((p) => p.space === (this.mode === "plot" ? "plot" : "interior"));
+    return walkableCells(this.grid, blockers);
+  }
+
+  private bindInput() {
+    this.app.stage.eventMode = "static";
+    this.app.stage.hitArea = this.app.screen;
+
+    this.app.stage.on("pointerdown", (e: FederatedPointerEvent) => {
+      if (e.button === 1 || e.button === 2 || e.shiftKey) {
+        this.dragging = true;
+        this.lastPan = { x: e.globalX, y: e.globalY };
+        return;
+      }
+    });
+    this.app.stage.on("pointerup", () => {
+      this.dragging = false;
+    });
+    this.app.stage.on("pointerupoutside", () => {
+      this.dragging = false;
+    });
+    this.app.stage.on("pointermove", (e: FederatedPointerEvent) => {
+      if (this.dragging) {
+        const dx = e.globalX - this.lastPan.x;
+        const dy = e.globalY - this.lastPan.y;
+        this.world.x += dx;
+        this.world.y += dy;
+        this.lastPan = { x: e.globalX, y: e.globalY };
+        return;
+      }
+      const cell = this.pointerToCell(e);
+      this.callbacks.onHoverCell?.(cell);
+      if (this.footprintPreview && cell) {
+        this.selectedFootprintCell = cell;
+        this.redrawOverlay();
+      }
+    });
+    this.app.stage.on("pointertap", (e: FederatedPointerEvent) => {
+      if (this.dragging) return;
+      const cell = this.pointerToCell(e);
+      if (!cell) return;
+
+      if (this.footprintPreview && this.isOwner) {
+        this.selectedFootprintCell = cell;
+        this.redrawOverlay();
+        return;
+      }
+
+      // Enter building if clicking door cell
+      if (this.mode === "plot") {
+        for (const p of this.placements) {
+          if (!p.isBuilding) continue;
+          const door = buildingDoorOutside(p);
+          if (door.gx === cell.gx && door.gy === cell.gy) {
+            void this.enterBuilding(p);
+            return;
+          }
+        }
+      } else if (cell.gx === this.entrance.gx && cell.gy === this.entrance.gy) {
+        this.exitInterior();
+        return;
+      }
+
+      const walkable = this.currentWalkable();
+      const path = astar(this.avatarCell, cell, walkable);
+      if (path) this.path = path.slice(1);
+    });
+
+    this.host.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        const next = Math.min(2.5, Math.max(0.4, this.zoom * (e.deltaY > 0 ? 0.9 : 1.1)));
+        this.setZoom(next);
+      },
+      { passive: false },
+    );
+
+    this.host.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+
+  private pointerToCell(e: FederatedPointerEvent): Cell | null {
+    const local = this.world.toLocal(e.global);
+    const approx = screenToGrid(local.x, local.y);
+    const gx = Math.floor(approx.gx);
+    const gy = Math.floor(approx.gy);
+    if (gx < 0 || gy < 0 || gx >= this.grid.width || gy >= this.grid.depth) return null;
+    return { gx, gy };
+  }
+
+  private redrawOverlay() {
+    this.overlayLayer.removeChildren();
+    if (!this.footprintPreview || !this.selectedFootprintCell) return;
+    const { w, d } = this.footprintPreview;
+    const { gx, gy } = this.selectedFootprintCell;
+    const g = new Graphics();
+    for (let x = gx; x < gx + w; x++) {
+      for (let y = gy; y < gy + d; y++) {
+        const { sx, sy } = gridToScreen(x, y);
+        g.moveTo(sx, sy)
+          .lineTo(sx + 32, sy + 16)
+          .lineTo(sx, sy + 32)
+          .lineTo(sx - 32, sy + 16)
+          .closePath()
+          .fill({ color: 0xc45c26, alpha: 0.35 })
+          .stroke({ width: 1, color: 0xc45c26 });
+      }
+    }
+    this.overlayLayer.addChild(g);
+  }
+
+  setZoom(z: number) {
+    this.zoom = z;
+    this.world.scale.set(z);
+  }
+
+  centerOnEntrance() {
+    this.centerOnCell(this.entrance);
+  }
+
+  centerOnCell(cell: Cell) {
+    const { sx, sy } = gridToScreen(cell.gx, cell.gy);
+    this.world.position.set(
+      this.app.screen.width / 2 - sx * this.zoom,
+      this.app.screen.height / 2 - sy * this.zoom,
+    );
+  }
+
+  private moveCooldown = 0;
+  private tick() {
+    if (this.path.length === 0) return;
+    this.moveCooldown -= this.app.ticker.deltaMS;
+    if (this.moveCooldown > 0) return;
+    this.moveCooldown = 120;
+    const next = this.path.shift()!;
+    this.facing = facingFromStep(this.avatarCell, next);
+    this.avatarCell = next;
+    this.syncAvatarSprite();
+  }
+
+  getSelectedFootprint(): { cell: Cell; w: number; d: number } | null {
+    if (!this.footprintPreview || !this.selectedFootprintCell) return null;
+    return {
+      cell: this.selectedFootprintCell,
+      w: this.footprintPreview.w,
+      d: this.footprintPreview.d,
+    };
+  }
+}
