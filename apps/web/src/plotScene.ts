@@ -437,7 +437,8 @@ export class PlotScene {
         this.suppressTap = false;
         return;
       }
-      if (this.dragging) return;
+      // Shift is the pan modifier — never treat a shift-click/tap as move.
+      if (this.dragging || e.shiftKey) return;
       const cell = this.pointerToCell(e);
       if (!cell) return;
 
