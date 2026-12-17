@@ -1,5 +1,6 @@
 import {
   Application,
+  Assets,
   Container,
   FederatedPointerEvent,
   Graphics,
@@ -8,6 +9,7 @@ import {
   Texture,
 } from "pixi.js";
 import {
+  ARROW_DELTA,
   PLOT_SIZE,
   astar,
   buildingDoorOutside,
@@ -18,6 +20,7 @@ import {
   screenToGrid,
   spriteAnchor,
   walkableCells,
+  type ArrowKey,
   type Cell,
   type PlacementLike,
 } from "@iso/shared";
@@ -49,6 +52,8 @@ export type PlotSceneCallbacks = {
 
 type Facing = "down-left" | "down-right" | "up-left" | "up-right";
 
+const ALL_FACINGS: Facing[] = ["down-left", "down-right", "up-left", "up-right"];
+
 export class PlotScene {
   app: Application;
   world = new Container();
@@ -71,6 +76,9 @@ export class PlotScene {
   private dragging = false;
   private lastPan = { x: 0, y: 0 };
   private groundTex: Texture | null = null;
+  private avatarTextures = new Map<Facing, Texture>();
+  private pressedArrows = new Set<ArrowKey>();
+  private lastArrow: ArrowKey | null = null;
   private stockLabels = new Map<string, Text>();
   callbacks: PlotSceneCallbacks;
 
@@ -101,7 +109,8 @@ export class PlotScene {
       this.groundTex = this.app.renderer.generateTexture(g);
     }
 
-    this.avatar = new Sprite(this.makeAvatarTexture("down-left"));
+    await this.loadAvatarTextures();
+    this.avatar = new Sprite(this.avatarTexture("down-left"));
     this.avatar.anchor.set(0.5, 1);
     this.entityLayer.addChild(this.avatar);
 
@@ -111,7 +120,24 @@ export class PlotScene {
     this.app.ticker.add(() => this.tick());
   }
 
-  private makeAvatarTexture(facing: Facing): Texture {
+  private async loadAvatarTextures() {
+    await Promise.all(
+      ALL_FACINGS.map(async (facing) => {
+        try {
+          const tex = await Assets.load<Texture>(`/storage/avatars/${facing}.png`);
+          this.avatarTextures.set(facing, tex);
+        } catch {
+          this.avatarTextures.set(facing, this.fallbackAvatarTexture(facing));
+        }
+      }),
+    );
+  }
+
+  private avatarTexture(facing: Facing): Texture {
+    return this.avatarTextures.get(facing) ?? Texture.WHITE;
+  }
+
+  private fallbackAvatarTexture(facing: Facing): Texture {
     const g = new Graphics();
     const lean = facing === "down-right" || facing === "up-right" ? 2 : -2;
     g.ellipse(32 + lean, 88, 14, 5).fill({ color: 0x000000, alpha: 0.2 });
@@ -258,7 +284,7 @@ export class PlotScene {
 
   private syncAvatarSprite() {
     const { sx, sy } = gridToScreen(this.avatarCell.gx + 0.5, this.avatarCell.gy + 0.5);
-    this.avatar.texture = this.makeAvatarTexture(this.facing);
+    this.avatar.texture = this.avatarTexture(this.facing);
     this.avatar.position.set(sx, sy + 8);
     // depth: re-add avatar among entities roughly
   }
@@ -343,6 +369,56 @@ export class PlotScene {
     );
 
     this.host.addEventListener("contextmenu", (e) => e.preventDefault());
+
+    window.addEventListener("keydown", (e) => this.onKeyDown(e));
+    window.addEventListener("keyup", (e) => this.onKeyUp(e));
+  }
+
+  private isTypingTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+  }
+
+  private isArrowKey(key: string): key is ArrowKey {
+    return key === "ArrowUp" || key === "ArrowDown" || key === "ArrowLeft" || key === "ArrowRight";
+  }
+
+  private onKeyDown(e: KeyboardEvent) {
+    if (!this.isArrowKey(e.key)) return;
+    if (this.isTypingTarget(e.target)) return;
+    if (this.footprintPreview) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    this.pressedArrows.add(e.key);
+    this.lastArrow = e.key;
+    // Immediate first step; further steps via tick cooldown while held
+    this.tryStep(ARROW_DELTA[e.key]);
+    this.moveCooldown = 120;
+  }
+
+  private onKeyUp(e: KeyboardEvent) {
+    if (!this.isArrowKey(e.key)) return;
+    this.pressedArrows.delete(e.key);
+    if (this.lastArrow === e.key) {
+      this.lastArrow = [...this.pressedArrows].at(-1) ?? null;
+    }
+  }
+
+  /** One grid-axis step; clears click path. Returns whether the cell changed. */
+  private tryStep(delta: Cell): boolean {
+    this.path = [];
+    const next = { gx: this.avatarCell.gx + delta.gx, gy: this.avatarCell.gy + delta.gy };
+    this.facing = facingFromStep(this.avatarCell, next);
+    const walkable = this.currentWalkable();
+    const key = `${next.gx},${next.gy}`;
+    if (!walkable.has(key)) {
+      this.syncAvatarSprite();
+      return false;
+    }
+    this.avatarCell = next;
+    this.syncAvatarSprite();
+    return true;
   }
 
   private pointerToCell(e: FederatedPointerEvent): Cell | null {
@@ -394,9 +470,16 @@ export class PlotScene {
 
   private moveCooldown = 0;
   private tick() {
-    if (this.path.length === 0) return;
     this.moveCooldown -= this.app.ticker.deltaMS;
     if (this.moveCooldown > 0) return;
+
+    if (this.lastArrow && this.pressedArrows.has(this.lastArrow)) {
+      this.moveCooldown = 120;
+      this.tryStep(ARROW_DELTA[this.lastArrow]);
+      return;
+    }
+
+    if (this.path.length === 0) return;
     this.moveCooldown = 120;
     const next = this.path.shift()!;
     this.facing = facingFromStep(this.avatarCell, next);

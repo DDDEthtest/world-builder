@@ -160,3 +160,17 @@ export function facingFromStep(
   if (dy > 0) return "down-left";
   return "up-right";
 }
+
+/** Arrow keys → grid-axis deltas (isometric pilot; not screen-diagonal). */
+export type ArrowKey = "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight";
+
+export const ARROW_DELTA: Record<ArrowKey, Cell> = {
+  ArrowRight: { gx: 1, gy: 0 },
+  ArrowLeft: { gx: -1, gy: 0 },
+  ArrowDown: { gx: 0, gy: 1 },
+  ArrowUp: { gx: 0, gy: -1 },
+};
+
+export function deltaFromArrow(key: ArrowKey): Cell {
+  return ARROW_DELTA[key];
+}

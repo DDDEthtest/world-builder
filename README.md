@@ -22,6 +22,8 @@ npm run dev
 - Web: http://localhost:5173
 - API: http://localhost:8787
 
+**Movement:** click a walkable cell for A* pathfinding, or use **arrow keys** for one-step grid moves (Right `+gx` / Left `−gx` / Down `+gy` / Up `−gy`). Avatar uses four watercolor facing sprites under `assets/avatars/`.
+
 Demo sign-in uses email as identity (no password). Optionally enable **Sign in with Google** (same email = same pilot identity). Set `GEMINI_API_KEY` for real generation; without it the API uses mock sprites that exercise validation.
 
 ## Google Connect

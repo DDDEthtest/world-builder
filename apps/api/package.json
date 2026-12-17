@@ -7,7 +7,8 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "seed": "tsx src/seed.ts",
-    "test": "tsx --test src/guideRender.test.ts src/services/claim.test.ts src/credits.test.ts src/services/users.test.ts src/services/googleAuth.test.ts",
+    "test": "tsx --test src/guideRender.test.ts src/avatarProcess.test.ts src/services/claim.test.ts src/credits.test.ts src/services/users.test.ts src/services/googleAuth.test.ts",
+    "process-avatars": "tsx src/scripts/process-avatars.ts",
     "phase2-bench": "tsx src/scripts/phase2-bench.ts",
     "playtest-metrics": "tsx src/scripts/playtest-metrics.ts"
   },

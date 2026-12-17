@@ -9,6 +9,12 @@ import {
   makeObjectSprite,
   makeStyleAnchor,
 } from "./assetGen.js";
+import {
+  AVATAR_GAME_H,
+  AVATAR_GAME_W,
+  processAvatarFacing,
+  type AvatarFacing,
+} from "./avatarProcess.js";
 import { getDb, STORAGE_DIR } from "./db.js";
 import { storeImage } from "./images.js";
 import { BUILDING_TEMPLATE, INTERIOR_TEMPLATE, OBJECT_TEMPLATE } from "./prompts.js";
@@ -16,6 +22,38 @@ import { id } from "./ids.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const assetsRoot = path.resolve(__dirname, "../../../assets");
+
+const STORE_SPRITE: Record<AvatarFacing, string> = {
+  "down-left": "face-down-left.png",
+  "down-right": "face-down-right.png",
+  "up-left": "face-up-left.png",
+  "up-right": "face-up-right.png",
+};
+
+/** Prefer committed game art; else black-key store/raw sources; else procedural stub. */
+async function loadOrBuildAvatarFrame(
+  root: string,
+  facing: AvatarFacing,
+): Promise<Buffer> {
+  const gamePath = path.join(root, `avatars/${facing}.png`);
+  if (fs.existsSync(gamePath)) {
+    const existing = fs.readFileSync(gamePath);
+    // Heuristic: processed watercolor frames are much larger than procedural stubs (~1–2KB).
+    if (existing.length > 4000) return existing;
+  }
+
+  const candidates = [
+    path.join(root, `avatars/raw/${STORE_SPRITE[facing]}`),
+    path.join(root, `avatars/raw/${facing}.png`),
+    `/cursor/stores/self/media/avatar-sprites/${STORE_SPRITE[facing]}`,
+  ];
+  for (const src of candidates) {
+    if (!fs.existsSync(src)) continue;
+    return processAvatarFacing(fs.readFileSync(src));
+  }
+
+  return makeAvatarFrame(facing);
+}
 
 async function main() {
   fs.mkdirSync(STORAGE_DIR, { recursive: true });
@@ -39,8 +77,8 @@ async function main() {
 
   fs.mkdirSync(path.join(STORAGE_DIR, "avatars"), { recursive: true });
   for (const facing of ["down-left", "down-right", "up-left", "up-right"] as const) {
-    const frame = await makeAvatarFrame(facing);
-    storeImage(db, frame, 64, 96, "game");
+    const frame = await loadOrBuildAvatarFrame(assetsRoot, facing);
+    storeImage(db, frame, AVATAR_GAME_W, AVATAR_GAME_H, "game");
     fs.writeFileSync(path.join(assetsRoot, `avatars/${facing}.png`), frame);
     fs.writeFileSync(path.join(STORAGE_DIR, `avatars/${facing}.png`), frame);
   }
