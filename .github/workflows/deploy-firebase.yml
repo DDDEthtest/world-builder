@@ -1,0 +1,102 @@
+name: Deploy Firebase
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'firebase/**'
+      - '.github/workflows/deploy-firebase.yml'
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target Firebase project (use dev until prod project + secret exist)'
+        required: true
+        default: 'dev'
+        type: choice
+        options: [dev, prod]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: firebase/functions/package-lock.json
+
+      - name: Resolve Firebase project
+        id: project
+        env:
+          PROJECT_ID_DEV: ${{ secrets.FIREBASE_PROJECT_ID_DEV }}
+          PROJECT_ID_PROD: ${{ secrets.FIREBASE_PROJECT_ID_PROD }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            ENV="${{ inputs.environment }}"
+          elif [ "${{ github.ref_name }}" = "main" ]; then
+            ENV="prod"
+          else
+            ENV="dev"
+          fi
+          echo "env=$ENV" >> "$GITHUB_OUTPUT"
+
+          if [ "$ENV" = "prod" ]; then
+            PROJECT_ID="${PROJECT_ID_PROD:-}"
+            if [ -z "$PROJECT_ID" ]; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "project_id=" >> "$GITHUB_OUTPUT"
+              echo "FIREBASE_PROJECT_ID_PROD is not set — skipping prod deploy (dev-only until prod project exists)."
+              exit 0
+            fi
+          else
+            PROJECT_ID="${PROJECT_ID_DEV:-}"
+            if [ -z "$PROJECT_ID" ]; then
+              echo "::error::FIREBASE_PROJECT_ID_DEV secret is required for env=$ENV"
+              exit 1
+            fi
+          fi
+
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "project_id=$PROJECT_ID" >> "$GITHUB_OUTPUT"
+          echo "Resolved env=$ENV project_id=$PROJECT_ID"
+
+      - name: Install functions deps
+        if: steps.project.outputs.skip != 'true'
+        working-directory: firebase/functions
+        run: npm ci
+
+      - name: Build functions
+        if: steps.project.outputs.skip != 'true'
+        working-directory: firebase/functions
+        run: npm run build
+
+      - name: Install Firebase CLI
+        if: steps.project.outputs.skip != 'true'
+        run: npm install -g firebase-tools
+
+      - name: Deploy rules, indexes and functions
+        if: steps.project.outputs.skip != 'true'
+        working-directory: firebase
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          set -euo pipefail
+          if [ -z "${FIREBASE_SERVICE_ACCOUNT_JSON:-}" ]; then
+            echo "::error::FIREBASE_SERVICE_ACCOUNT_JSON secret is required"
+            exit 1
+          fi
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" > "$RUNNER_TEMP/sa.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          firebase deploy \
+            --project "${{ steps.project.outputs.project_id }}" \
+            --only firestore:rules,firestore:indexes,functions \
+            --non-interactive
+
+      - name: Skip notice
+        if: steps.project.outputs.skip == 'true'
+        run: echo "No-op: prod target skipped until FIREBASE_PROJECT_ID_PROD is configured."
