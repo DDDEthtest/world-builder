@@ -11,13 +11,18 @@ import {
 import {
   ARROW_DELTA,
   PLOT_SIZE,
+  TILE_HALF_H,
+  TILE_HALF_W,
   astar,
-  buildingDoorOutside,
+  buildingAtDoorOutside,
+  cellInFootprint,
   compareDepth,
+  exitStandCell,
   facingFromStep,
   gridToScreen,
   interiorEntryCell,
   screenToGrid,
+  sameCell,
   spriteAnchor,
   walkableCells,
   type ArrowKey,
@@ -80,6 +85,10 @@ export class PlotScene {
   private pressedArrows = new Set<ArrowKey>();
   private lastArrow: ArrowKey | null = null;
   private stockLabels = new Map<string, Text>();
+  /** Screen inset fraction for camera edge-nudge (LTTP-lite follow). */
+  private readonly viewMargin = 0.18;
+  private lastScreenW = 0;
+  private lastScreenH = 0;
   callbacks: PlotSceneCallbacks;
 
   constructor(private host: HTMLElement, callbacks: PlotSceneCallbacks = {}) {
@@ -192,8 +201,8 @@ export class PlotScene {
     this.grid = { width: PLOT_SIZE, depth: PLOT_SIZE };
     this.entrance = { gx: Math.floor(PLOT_SIZE / 2), gy: PLOT_SIZE - 1 };
     if (building) {
-      const door = buildingDoorOutside(building);
-      this.avatarCell = door;
+      // Stand one cell further out than the door pad so walking back onto it re-enters.
+      this.avatarCell = exitStandCell(building, this.grid);
     } else {
       this.avatarCell = { ...this.entrance };
     }
@@ -247,7 +256,13 @@ export class PlotScene {
 
     const sorted = [...this.placements].sort(compareDepth);
     for (const p of sorted) {
-      const tex = Texture.from(assetUrl(p.imageUrl));
+      let tex: Texture;
+      try {
+        tex = await Assets.load<Texture>(assetUrl(p.imageUrl));
+      } catch (err) {
+        console.warn(`Placement texture failed: ${p.imageUrl}`, err);
+        tex = Texture.WHITE;
+      }
       const spr = new Sprite(tex);
       const anchor = spriteAnchor(p.w, p.d, p.h || 1);
       spr.anchor.set(anchor.ax / Math.max(spr.texture.width, 1), anchor.ay / Math.max(spr.texture.height, 1));
@@ -300,6 +315,106 @@ export class PlotScene {
     return walkableCells(this.grid, blockers);
   }
 
+  /** Feet + head bias in screen pixels (for edge-nudge). */
+  private avatarScreenPosition(): { feetX: number; feetY: number; headY: number } {
+    const { sx, sy } = gridToScreen(this.avatarCell.gx + 0.5, this.avatarCell.gy + 0.5);
+    const feetX = sx * this.zoom + this.world.x;
+    const feetY = (sy + 8) * this.zoom + this.world.y;
+    const headY = feetY - 96 * this.zoom;
+    return { feetX, feetY, headY };
+  }
+
+  private gridWorldBounds(): { minX: number; maxX: number; minY: number; maxY: number } {
+    const corners: Cell[] = [
+      { gx: 0, gy: 0 },
+      { gx: this.grid.width - 1, gy: 0 },
+      { gx: 0, gy: this.grid.depth - 1 },
+      { gx: this.grid.width - 1, gy: this.grid.depth - 1 },
+    ];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const c of corners) {
+      const { sx, sy } = gridToScreen(c.gx, c.gy);
+      minX = Math.min(minX, sx - TILE_HALF_W);
+      maxX = Math.max(maxX, sx + TILE_HALF_W);
+      minY = Math.min(minY, sy);
+      maxY = Math.max(maxY, sy + TILE_HALF_H * 2);
+    }
+    return { minX, maxX, minY, maxY };
+  }
+
+  /** Keep some of the active grid visible; allow iso corner voids. */
+  private clampWorldToBounds(): void {
+    const { minX, maxX, minY, maxY } = this.gridWorldBounds();
+    const sw = this.app.screen.width;
+    const sh = this.app.screen.height;
+    if (sw <= 0 || sh <= 0) return;
+    const pad = Math.min(sw, sh) * 0.25;
+
+    const left = minX * this.zoom + this.world.x;
+    const right = maxX * this.zoom + this.world.x;
+    const top = minY * this.zoom + this.world.y;
+    const bottom = maxY * this.zoom + this.world.y;
+
+    if (right < pad) this.world.x += pad - right;
+    if (left > sw - pad) this.world.x -= left - (sw - pad);
+    if (bottom < pad) this.world.y += pad - bottom;
+    if (top > sh - pad) this.world.y -= top - (sh - pad);
+  }
+
+  /** Nudge pan when the avatar hits the viewport margin; then clamp. */
+  private ensureAvatarVisible(): void {
+    const sw = this.app.screen.width;
+    const sh = this.app.screen.height;
+    if (sw <= 0 || sh <= 0) return;
+
+    const mx = sw * this.viewMargin;
+    const my = sh * this.viewMargin;
+    const { feetX, feetY, headY } = this.avatarScreenPosition();
+
+    let dx = 0;
+    let dy = 0;
+    if (feetX < mx) dx = mx - feetX;
+    else if (feetX > sw - mx) dx = sw - mx - feetX;
+    if (headY < my) dy = my - headY;
+    else if (feetY > sh - my) dy = sh - my - feetY;
+
+    if (dx !== 0 || dy !== 0) {
+      this.world.x += dx;
+      this.world.y += dy;
+    }
+    this.clampWorldToBounds();
+  }
+
+  /**
+   * After arriving on a cell by walking: auto enter/exit portals.
+   * Not called when enter/exit *places* the avatar (avoids instant bounce).
+   */
+  private afterArriveAtCell(): void {
+    if (this.mode === "plot") {
+      const building = buildingAtDoorOutside(this.placements, this.avatarCell);
+      if (building) {
+        void this.enterBuilding(building as ScenePlacement);
+        return;
+      }
+    } else if (sameCell(this.avatarCell, this.entrance)) {
+      this.exitInterior();
+      return;
+    }
+    this.ensureAvatarVisible();
+  }
+
+  /** Standing on a door pad and stepping into that building's footprint enters. */
+  private tryEnterFromDoorBump(next: Cell): boolean {
+    if (this.mode !== "plot") return false;
+    const building = buildingAtDoorOutside(this.placements, this.avatarCell);
+    if (!building || !cellInFootprint(next, building)) return false;
+    void this.enterBuilding(building as ScenePlacement);
+    return true;
+  }
+
   private bindInput() {
     this.app.stage.eventMode = "static";
     this.app.stage.hitArea = this.app.screen;
@@ -324,6 +439,7 @@ export class PlotScene {
         this.world.x += dx;
         this.world.y += dy;
         this.lastPan = { x: e.globalX, y: e.globalY };
+        this.clampWorldToBounds();
         return;
       }
       const cell = this.pointerToCell(e);
@@ -344,17 +460,14 @@ export class PlotScene {
         return;
       }
 
-      // Enter building if clicking door cell
+      // Click door / interior entry still works (convenience alongside walk-onto).
       if (this.mode === "plot") {
-        for (const p of this.placements) {
-          if (!p.isBuilding) continue;
-          const door = buildingDoorOutside(p);
-          if (door.gx === cell.gx && door.gy === cell.gy) {
-            void this.enterBuilding(p);
-            return;
-          }
+        const building = buildingAtDoorOutside(this.placements, cell);
+        if (building) {
+          void this.enterBuilding(building as ScenePlacement);
+          return;
         }
-      } else if (cell.gx === this.entrance.gx && cell.gy === this.entrance.gy) {
+      } else if (sameCell(cell, this.entrance)) {
         this.exitInterior();
         return;
       }
@@ -411,7 +524,10 @@ export class PlotScene {
     }
   }
 
-  /** One grid-axis step; clears click path. Returns whether the cell changed. */
+  /**
+   * One grid-axis step; clears click path. Returns whether the cell changed.
+   * Solids bump in place (facing still updates). Walking onto a door/entry portals.
+   */
   private tryStep(delta: Cell): boolean {
     this.path = [];
     const next = { gx: this.avatarCell.gx + delta.gx, gy: this.avatarCell.gy + delta.gy };
@@ -419,11 +535,15 @@ export class PlotScene {
     const walkable = this.currentWalkable();
     const key = `${next.gx},${next.gy}`;
     if (!walkable.has(key)) {
+      // On door pad, stepping into the building footprint enters (re-enter after exit).
+      if (this.tryEnterFromDoorBump(next)) return true;
       this.syncAvatarSprite();
+      this.ensureAvatarVisible();
       return false;
     }
     this.avatarCell = next;
     this.syncAvatarSprite();
+    this.afterArriveAtCell();
     return true;
   }
 
@@ -460,6 +580,7 @@ export class PlotScene {
   setZoom(z: number) {
     this.zoom = z;
     this.world.scale.set(z);
+    this.ensureAvatarVisible();
   }
 
   centerOnEntrance() {
@@ -472,10 +593,19 @@ export class PlotScene {
       this.app.screen.width / 2 - sx * this.zoom,
       this.app.screen.height / 2 - sy * this.zoom,
     );
+    this.clampWorldToBounds();
   }
 
   private moveCooldown = 0;
   private tick() {
+    const sw = this.app.screen.width;
+    const sh = this.app.screen.height;
+    if (sw !== this.lastScreenW || sh !== this.lastScreenH) {
+      this.lastScreenW = sw;
+      this.lastScreenH = sh;
+      this.ensureAvatarVisible();
+    }
+
     this.moveCooldown -= this.app.ticker.deltaMS;
     if (this.moveCooldown > 0) return;
 
@@ -491,6 +621,7 @@ export class PlotScene {
     this.facing = facingFromStep(this.avatarCell, next);
     this.avatarCell = next;
     this.syncAvatarSprite();
+    this.afterArriveAtCell();
   }
 
   getSelectedFootprint(): { cell: Cell; w: number; d: number } | null {

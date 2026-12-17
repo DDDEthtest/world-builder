@@ -1,6 +1,14 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { astar, floodReachable, walkableCells, buildingDoorOutside } from "./pathfinding.js";
+import {
+  astar,
+  floodReachable,
+  walkableCells,
+  buildingDoorOutside,
+  buildingAtDoorOutside,
+  cellInFootprint,
+  exitStandCell,
+} from "./pathfinding.js";
 import { placementLegal, defaultPlotEntrance } from "./placement.js";
 
 describe("pathfinding + placement", () => {
@@ -49,5 +57,52 @@ describe("pathfinding + placement", () => {
     const obj = { gx: 2, gy: 2, w: 1, d: 1, blocksMovement: true };
     const check = placementLegal(obj, [], grid, entrance);
     assert.equal(check.ok, true);
+  });
+
+  it("building door-outside stays walkable and is findable", () => {
+    const building = {
+      gx: 5,
+      gy: 5,
+      w: 10,
+      d: 10,
+      blocksMovement: true,
+      isBuilding: true,
+    };
+    const door = buildingDoorOutside(building);
+    const walkable = walkableCells(grid, [building]);
+    assert.equal(walkable.has(`${door.gx},${door.gy}`), true);
+    assert.equal(walkable.has(`${building.gx},${building.gy}`), false);
+    assert.equal(buildingAtDoorOutside([building], door), building);
+    assert.equal(buildingAtDoorOutside([building], { gx: door.gx + 1, gy: door.gy }), undefined);
+  });
+
+  it("exitStandCell prefers one step past the door", () => {
+    const building = {
+      gx: 5,
+      gy: 5,
+      w: 10,
+      d: 10,
+      blocksMovement: true,
+      isBuilding: true,
+    };
+    const door = buildingDoorOutside(building);
+    const stand = exitStandCell(building, grid);
+    assert.deepEqual(stand, { gx: door.gx, gy: door.gy + 1 });
+    assert.equal(cellInFootprint(door, building), false);
+    assert.equal(cellInFootprint({ gx: building.gx + 1, gy: building.gy + 1 }, building), true);
+
+    const edgeBuilding = {
+      gx: 5,
+      gy: 9,
+      w: 10,
+      d: 10,
+      blocksMovement: true,
+      isBuilding: true,
+    };
+    // door at gy = 19 (last row); further gy = 20 is out of a depth-20 grid
+    const edgeDoor = buildingDoorOutside(edgeBuilding);
+    assert.equal(edgeDoor.gy, 19);
+    const edgeStand = exitStandCell(edgeBuilding, grid);
+    assert.deepEqual(edgeStand, edgeDoor);
   });
 });
