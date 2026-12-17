@@ -13,14 +13,15 @@ import {
   PLOT_SIZE,
   TILE_HALF_H,
   TILE_HALF_W,
-  astar,
   buildingAtDoorOutside,
+  buildingDoorOutside,
   cellInFootprint,
   compareDepth,
   exitStandCell,
   facingFromStep,
   gridToScreen,
   interiorEntryCell,
+  placementLegal,
   screenToGrid,
   sameCell,
   spriteAnchor,
@@ -48,9 +49,16 @@ export type ScenePlacement = PlacementLike & {
   kind?: string;
 };
 
+export type FootprintPreviewMeta = {
+  blocksMovement: boolean;
+  isBuilding: boolean;
+  h: number;
+};
+
 export type PlotSceneCallbacks = {
   onHoverCell?: (cell: Cell | null) => void;
   onSelectPlacement?: (p: ScenePlacement | null) => void;
+  onPlaceAtFootprint?: (fp: { cell: Cell; w: number; d: number }) => void;
   onEnterBuilding?: (building: ScenePlacement) => void;
   onExitInterior?: () => void;
 };
@@ -77,7 +85,9 @@ export class PlotScene {
   zoom = 1;
   isOwner = true;
   footprintPreview: { w: number; d: number } | null = null;
+  footprintMeta: FootprintPreviewMeta | null = null;
   selectedFootprintCell: Cell | null = null;
+  private footprintForcedIllegal = false;
   private dragging = false;
   private lastPan = { x: 0, y: 0 };
   private groundTex: Texture | null = null;
@@ -167,9 +177,39 @@ export class PlotScene {
     this.isOwner = isOwner;
   }
 
-  setFootprintPreview(size: { w: number; d: number } | null) {
+  setFootprintPreview(size: { w: number; d: number } | null, meta?: FootprintPreviewMeta | null) {
     this.footprintPreview = size;
+    this.footprintMeta = size ? meta ?? null : null;
+    this.footprintForcedIllegal = false;
+    if (!size) this.selectedFootprintCell = null;
     this.redrawOverlay();
+  }
+
+  /** Soft-fail flash when place API rejects the footprint. */
+  flashIllegalFootprint() {
+    this.footprintForcedIllegal = true;
+    this.redrawOverlay();
+    window.setTimeout(() => {
+      this.footprintForcedIllegal = false;
+      this.redrawOverlay();
+    }, 350);
+  }
+
+  isCurrentFootprintLegal(): boolean {
+    if (!this.footprintPreview || !this.selectedFootprintCell) return false;
+    if (this.footprintForcedIllegal) return false;
+    const meta = this.footprintMeta;
+    const candidate: PlacementLike = {
+      gx: this.selectedFootprintCell.gx,
+      gy: this.selectedFootprintCell.gy,
+      w: this.footprintPreview.w,
+      d: this.footprintPreview.d,
+      h: meta?.h ?? 1,
+      blocksMovement: meta?.blocksMovement ?? true,
+      isBuilding: meta?.isBuilding ?? false,
+    };
+    if (candidate.isBuilding) candidate.doorOutside = buildingDoorOutside(candidate);
+    return placementLegal(candidate, this.placements, this.grid, this.entrance).ok;
   }
 
   async setPlacements(list: ScenePlacement[]) {
@@ -285,6 +325,16 @@ export class PlotScene {
       spr.cursor = "pointer";
       spr.on("pointertap", (e: FederatedPointerEvent) => {
         e.stopPropagation();
+        // Place-mode wins over collect/remove.
+        if (this.footprintPreview && this.isOwner) {
+          const cell = this.pointerToCell(e);
+          if (!cell) return;
+          this.selectedFootprintCell = cell;
+          this.redrawOverlay();
+          const fp = this.getSelectedFootprint();
+          if (fp) this.callbacks.onPlaceAtFootprint?.(fp);
+          return;
+        }
         this.callbacks.onSelectPlacement?.(p);
       });
       this.entityLayer.addChild(spr);
@@ -454,13 +504,16 @@ export class PlotScene {
       const cell = this.pointerToCell(e);
       if (!cell) return;
 
+      // Place-mode: click commits footprint (no click-to-walk).
       if (this.footprintPreview && this.isOwner) {
         this.selectedFootprintCell = cell;
         this.redrawOverlay();
+        const fp = this.getSelectedFootprint();
+        if (fp) this.callbacks.onPlaceAtFootprint?.(fp);
         return;
       }
 
-      // Click door / interior entry still works (convenience alongside walk-onto).
+      // Click door / interior entry (walk-onto still works via tryStep).
       if (this.mode === "plot") {
         const building = buildingAtDoorOutside(this.placements, cell);
         if (building) {
@@ -472,9 +525,7 @@ export class PlotScene {
         return;
       }
 
-      const walkable = this.currentWalkable();
-      const path = astar(this.avatarCell, cell, walkable);
-      if (path) this.path = path.slice(1);
+      // Click-to-walk removed — arrows / keypad only.
     });
 
     this.host.addEventListener(
@@ -506,7 +557,7 @@ export class PlotScene {
   private onKeyDown(e: KeyboardEvent) {
     if (!this.isArrowKey(e.key)) return;
     if (this.isTypingTarget(e.target)) return;
-    if (this.footprintPreview) return;
+    // Arrows stay usable during place-mode (ghost follows cursor independently).
     e.preventDefault();
     if (e.repeat) return;
     this.pressedArrows.add(e.key);
@@ -561,6 +612,8 @@ export class PlotScene {
     if (!this.footprintPreview || !this.selectedFootprintCell) return;
     const { w, d } = this.footprintPreview;
     const { gx, gy } = this.selectedFootprintCell;
+    const legal = this.isCurrentFootprintLegal();
+    const color = legal ? 0xc45c26 : 0xb33a2b;
     const g = new Graphics();
     for (let x = gx; x < gx + w; x++) {
       for (let y = gy; y < gy + d; y++) {
@@ -570,8 +623,8 @@ export class PlotScene {
           .lineTo(sx, sy + 32)
           .lineTo(sx - 32, sy + 16)
           .closePath()
-          .fill({ color: 0xc45c26, alpha: 0.35 })
-          .stroke({ width: 1, color: 0xc45c26 });
+          .fill({ color, alpha: legal ? 0.35 : 0.45 })
+          .stroke({ width: legal ? 1 : 2, color });
       }
     }
     this.overlayLayer.addChild(g);
