@@ -15,6 +15,7 @@ import {
   processAvatarFacing,
   type AvatarFacing,
 } from "./avatarProcess.js";
+import { looksLikeHandArt } from "./galleryProcess.js";
 import { getDb, STORAGE_DIR } from "./db.js";
 import { storeImage } from "./images.js";
 import { BUILDING_TEMPLATE, INTERIOR_TEMPLATE, OBJECT_TEMPLATE } from "./prompts.js";
@@ -161,8 +162,25 @@ async function main() {
     "object",
   );
 
-  const buildingExt = await makeBuildingSprite("#d4a574");
-  const buildingExt2 = await makeBuildingSprite("#a8c5a0");
+  /** Prefer committed gallery PNG (hand art) over procedural cuboid — same idea as avatars. */
+  async function loadOrBuildGalleryPng(
+    relativeName: string,
+    fallback: () => Promise<Buffer>,
+  ): Promise<Buffer> {
+    const committed = path.join(assetsRoot, "gallery", relativeName);
+    if (fs.existsSync(committed)) {
+      const existing = fs.readFileSync(committed);
+      if (looksLikeHandArt(existing)) return existing;
+    }
+    return fallback();
+  }
+
+  const buildingExt = await loadOrBuildGalleryPng("preset_building_cottage_a.png", () =>
+    makeBuildingSprite("#d4a574"),
+  );
+  const buildingExt2 = await loadOrBuildGalleryPng("preset_building_cottage_b.png", () =>
+    makeBuildingSprite("#a8c5a0"),
+  );
   const interior = await makeInteriorSprite();
   const tree = await makeObjectSprite("tree", "#6aa84f");
   const statue = await makeObjectSprite("statue", "#9aa0a6");
@@ -183,6 +201,8 @@ async function main() {
        VALUES (?, ?, ?, ?, ?)`,
     ).run(id("gal"), presetId, hash, label, galleryKind);
     const file = `${presetId}_${label.replace(/\s+/g, "_").toLowerCase()}.png`;
+    // loadOrBuildGalleryPng already preferred committed hand-art for Cottage A,
+    // so this write keeps assets/gallery in sync without reverting to a cuboid.
     fs.writeFileSync(path.join(assetsRoot, "gallery", file), buf);
   }
 
