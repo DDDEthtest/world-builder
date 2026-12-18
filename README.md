@@ -11,10 +11,21 @@ Isometric prompt-builder pilot: private 50×50 plots, gallery + Gemini generatio
 
 - TypeScript monorepo
 - PixiJS client (`apps/web`) — Firebase Auth Google when `VITE_FIREBASE_*` is set
+- **Cozy World** Three.js client (`apps/cozy-web`) — localStorage decorating MVP (parallel to Plot Pilot)
 - Fastify + SQLite API (`apps/api`) — localhost demo only
 - Shared grid math / pathfinding (`packages/shared`)
 - Firebase (`firebase/`) — rules, indexes, Firestore-backed HTTP Functions, Hosting
 - CI: `.github/workflows/deploy-firebase.yml` → rules/indexes/hosting/functions (`develop`→dev, `main`→prod when configured)
+
+### Cozy World (Three.js)
+
+```bash
+npm install
+npm run dev:cozy
+```
+
+- App: http://localhost:5174  
+- Plot Pilot (`npm run dev`) is unchanged and separate.
 
 ## Localhost modes
 

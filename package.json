@@ -7,8 +7,10 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build -w @iso/shared && npm run build -w @iso/api && npm run build -w @iso/web",
+    "build": "npm run build -w @iso/shared && npm run build -w @iso/api && npm run build -w @iso/web && npm run build -w @iso/cozy-web",
+    "build:cozy": "npm run build -w @iso/cozy-web",
     "dev": "npm run build -w @iso/shared && concurrently -n api,web -c blue,green \"npm run dev -w @iso/api\" \"npm run dev -w @iso/web\"",
+    "dev:cozy": "npm run dev -w @iso/cozy-web",
     "test": "npm run test -w @iso/shared && npm run test -w @iso/api",
     "seed": "npm run seed -w @iso/api",
     "lint": "tsc -b"
