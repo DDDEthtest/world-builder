@@ -333,8 +333,8 @@ function renderSidebar() {
     scene.mode === "interior"
       ? "Inside — walk onto the blue exit cue (or click it) to leave. Arrows to walk."
       : selectedGalleryId
-        ? "Click plot to place. Esc cancels. Arrows to walk. Shift-drag to pan. Wheel to zoom."
-        : "Arrows to walk. First touch on a building asks to enter. Blue pads mark doors. Shift-drag to pan. Wheel to zoom.";
+        ? "Click plot to place. Esc cancels. Arrows to walk. Drag to pan. Wheel to zoom."
+        : "Arrows to walk. First touch on a building asks to enter. Blue pads mark doors. Drag to pan. Wheel to zoom.";
 
   sidebar.innerHTML = `
     <div class="stack">
