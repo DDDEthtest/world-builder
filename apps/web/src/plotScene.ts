@@ -109,6 +109,10 @@ export class PlotScene {
   selectedFootprintCell: Cell | null = null;
   private footprintForcedIllegal = false;
   private dragging = false;
+  /** True after a pan armed this pointer gesture — suppress place/door/collect taps. */
+  private didPan = false;
+  /** Primary-button press tracking until threshold arms drag. */
+  private primaryPress: { x: number; y: number } | null = null;
   private lastPan = { x: 0, y: 0 };
   private groundTex: Texture | null = null;
   private avatarTextures = new Map<Facing, Texture>();
@@ -119,6 +123,10 @@ export class PlotScene {
   private placementSprites = new Map<string, Sprite>();
   /** Screen inset fraction for camera edge-nudge (LTTP-lite follow). */
   private readonly viewMargin = 0.18;
+  /** Thin inset so free pan cannot hide the avatar (tighter than walk dead-zone). */
+  private readonly panAvatarMargin = 0.06;
+  /** CSS px before primary press becomes a pan (keeps click-to-place / door). */
+  private readonly panDragThresholdPx = 8;
   private lastScreenW = 0;
   private lastScreenH = 0;
   /** Per-building enter memory for this plot visit. */
@@ -466,6 +474,7 @@ export class PlotScene {
       spr.cursor = "pointer";
       spr.on("pointertap", (e: FederatedPointerEvent) => {
         e.stopPropagation();
+        if (this.didPan) return;
         // Place-mode wins over collect/remove.
         if (this.footprintPreview && this.isOwner) {
           const cell = this.pointerToCell(e);
@@ -572,14 +581,17 @@ export class PlotScene {
     if (top > sh - pad) this.world.y -= top - (sh - pad);
   }
 
-  /** Nudge pan when the avatar hits the viewport margin; then clamp. */
-  private ensureAvatarVisible(): void {
+  /**
+   * Pull world pan so avatar feet/head stay inside an inset rect.
+   * Used by walk edge-nudge (wide margin) and manual pan (thin margin).
+   */
+  private keepAvatarInsideMargin(marginFrac: number): void {
     const sw = this.app.screen.width;
     const sh = this.app.screen.height;
     if (sw <= 0 || sh <= 0) return;
 
-    const mx = sw * this.viewMargin;
-    const my = sh * this.viewMargin;
+    const mx = sw * marginFrac;
+    const my = sh * marginFrac;
     const { feetX, feetY, headY } = this.avatarScreenPosition();
 
     let dx = 0;
@@ -593,7 +605,24 @@ export class PlotScene {
       this.world.x += dx;
       this.world.y += dy;
     }
+  }
+
+  /** Nudge pan when the avatar hits the viewport margin; then clamp. */
+  private ensureAvatarVisible(): void {
+    this.keepAvatarInsideMargin(this.viewMargin);
     this.clampWorldToBounds();
+  }
+
+  /** After manual pan: avatar stays on-screen (thin inset), then plot AABB clamp. */
+  private clampPanKeepAvatarOnScreen(): void {
+    this.keepAvatarInsideMargin(this.panAvatarMargin);
+    this.clampWorldToBounds();
+  }
+
+  private applyPanDelta(dx: number, dy: number): void {
+    this.world.x += dx;
+    this.world.y += dy;
+    this.clampPanKeepAvatarOnScreen();
   }
 
   /**
@@ -623,31 +652,52 @@ export class PlotScene {
     return this.requestEnter(building as ScenePlacement, "door");
   }
 
+  private endPointerGesture(): void {
+    this.dragging = false;
+    this.primaryPress = null;
+    // didPan cleared on next pointerdown so a late pointertap still sees it.
+  }
+
   private bindInput() {
     this.app.stage.eventMode = "static";
     this.app.stage.hitArea = this.app.screen;
 
     this.app.stage.on("pointerdown", (e: FederatedPointerEvent) => {
+      this.didPan = false;
+      this.primaryPress = null;
       if (e.button === 1 || e.button === 2 || e.shiftKey) {
         this.dragging = true;
+        this.didPan = true;
         this.lastPan = { x: e.globalX, y: e.globalY };
         return;
       }
+      if (e.button === 0) {
+        this.primaryPress = { x: e.globalX, y: e.globalY };
+        this.lastPan = { x: e.globalX, y: e.globalY };
+      }
     });
     this.app.stage.on("pointerup", () => {
-      this.dragging = false;
+      this.endPointerGesture();
     });
     this.app.stage.on("pointerupoutside", () => {
-      this.dragging = false;
+      this.endPointerGesture();
     });
     this.app.stage.on("pointermove", (e: FederatedPointerEvent) => {
+      if (!this.dragging && this.primaryPress) {
+        const ox = e.globalX - this.primaryPress.x;
+        const oy = e.globalY - this.primaryPress.y;
+        if (ox * ox + oy * oy >= this.panDragThresholdPx * this.panDragThresholdPx) {
+          this.dragging = true;
+          this.didPan = true;
+          this.primaryPress = null;
+          this.lastPan = { x: e.globalX, y: e.globalY };
+        }
+      }
       if (this.dragging) {
         const dx = e.globalX - this.lastPan.x;
         const dy = e.globalY - this.lastPan.y;
-        this.world.x += dx;
-        this.world.y += dy;
         this.lastPan = { x: e.globalX, y: e.globalY };
-        this.clampWorldToBounds();
+        this.applyPanDelta(dx, dy);
         return;
       }
       const cell = this.pointerToCell(e);
@@ -658,7 +708,8 @@ export class PlotScene {
       }
     });
     this.app.stage.on("pointertap", (e: FederatedPointerEvent) => {
-      if (this.dragging) return;
+      if (this.dragging || this.didPan) return;
+      if (this.enterPromptOpen) return;
       const cell = this.pointerToCell(e);
       if (!cell) return;
 
