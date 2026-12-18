@@ -353,19 +353,11 @@ export class PlotScene {
     this.blockTintLayer.addChild(g);
   }
 
-  /** Soft-blue cue on door-outside (plot) or interior entry (inside). */
+  /** Soft-blue cue on plot/interior entrance only (no per-building door-outside). */
   private redrawPortalCues() {
     this.portalCueLayer.removeChildren();
     const g = new Graphics();
-    if (this.mode === "plot") {
-      for (const p of this.placements) {
-        if (!p.isBuilding) continue;
-        const door = p.doorOutside ?? buildingDoorOutside(p);
-        this.fillCellDiamond(g, door, PORTAL_CUE, PORTAL_CUE_ALPHA, 2);
-      }
-    } else {
-      this.fillCellDiamond(g, this.entrance, PORTAL_CUE, PORTAL_CUE_ALPHA, 2);
-    }
+    this.fillCellDiamond(g, this.entrance, PORTAL_CUE, PORTAL_CUE_ALPHA, 2);
     this.portalCueLayer.addChild(g);
   }
 

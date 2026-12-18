@@ -9,7 +9,7 @@ describe("galleryProcess", () => {
     assert.equal(looksLikeHandArt(Buffer.alloc(50_000)), true);
   });
 
-  it("processBuildingExterior center-footprint: 640×640 with ~15% inset tip", async () => {
+  it("processBuildingExterior center-footprint: 640×640 with default inset tip", async () => {
     // Synthetic cottage-ish blob: opaque diamond-ish block above transparent margin.
     const src = await sharp({
       create: {
