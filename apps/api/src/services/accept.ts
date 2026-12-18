@@ -135,14 +135,8 @@ export function attachInteriorImage(
     | undefined;
   if (!design) throw Object.assign(new Error("design_not_found"), { statusCode: 404 });
   if (design.creator_id !== userId) throw Object.assign(new Error("forbidden"), { statusCode: 403 });
-  // Designs are immutable except we allow setting interior_image_hash once (null → value)
-  if (design.interior_image_hash) {
-    throw Object.assign(new Error("interior_already_set"), { statusCode: 400 });
-  }
-  db.prepare(`UPDATE designs SET interior_image_hash = ? WHERE id = ? AND interior_image_hash IS NULL`).run(
-    interiorHash,
-    designId,
-  );
+  // Allow set-once from generation accept, and overwrite for prompt asset edits.
+  db.prepare(`UPDATE designs SET interior_image_hash = ? WHERE id = ?`).run(interiorHash, designId);
 }
 
 function loadPlotPlacements(db: Database.Database, plotId: string): PlacementLike[] {

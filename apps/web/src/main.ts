@@ -1,7 +1,9 @@
 import {
   acceptGeneration,
+  applyAssetEdit,
   assetUrl,
   collect,
+  editAsset,
   exchangeAuthToken,
   generate,
   getCredits,
@@ -24,6 +26,20 @@ const sessionEl = document.getElementById("session")!;
 const sidebar = document.getElementById("sidebar")!;
 const gameRoot = document.getElementById("game-root")!;
 
+type GalleryRow = Awaited<ReturnType<typeof getPresets>>["gallery"][number];
+
+type AssetEditorState = {
+  exteriorId: string;
+  interiorId: string | null;
+  slot: "outside" | "inside";
+  previewUrl: string;
+  previewHash: string | null;
+  history: string[];
+  baselineHash: string;
+  busy: boolean;
+  status: string;
+};
+
 let session: Session | null = null;
 let presets: Awaited<ReturnType<typeof getPresets>> | null = null;
 let scene: PlotScene;
@@ -34,6 +50,7 @@ let pendingGeneration: { id: string; previewUrl: string } | null = null;
 let visitMode = false;
 let placing = false;
 let pendingEnterBuilding: ScenePlacement | null = null;
+let assetEditor: AssetEditorState | null = null;
 
 function ensureEnterModal(): HTMLElement {
   let modal = document.getElementById("enter-modal");
@@ -319,6 +336,67 @@ async function refreshPlacements() {
   }
 }
 
+function galleryById(id: string): GalleryRow | undefined {
+  return presets?.gallery.find((g) => g.id === id);
+}
+
+function pairedInterior(exterior: GalleryRow): GalleryRow | undefined {
+  return presets?.gallery.find(
+    (g) =>
+      g.preset_id === exterior.preset_id &&
+      g.gallery_kind === "interior" &&
+      g.label === `${exterior.label} interior`,
+  );
+}
+
+function hashFromGalleryUrl(url: string): string {
+  const m = url.match(/\/storage\/game\/([a-f0-9]+)\.png/i);
+  return m?.[1] || "";
+}
+
+function openAssetEditor(exteriorId: string) {
+  const exterior = galleryById(exteriorId);
+  if (!exterior) return;
+  const interior = pairedInterior(exterior);
+  const slot: "outside" | "inside" = "outside";
+  const active = exterior;
+  assetEditor = {
+    exteriorId,
+    interiorId: interior?.id ?? null,
+    slot,
+    previewUrl: active.url,
+    previewHash: null,
+    history: [],
+    baselineHash: hashFromGalleryUrl(active.url),
+    busy: false,
+    status: "",
+  };
+  clearPlaceMode();
+  renderSidebar();
+}
+
+function activeEditorGallery(): GalleryRow | undefined {
+  if (!assetEditor) return undefined;
+  if (assetEditor.slot === "inside" && assetEditor.interiorId) {
+    return galleryById(assetEditor.interiorId);
+  }
+  return galleryById(assetEditor.exteriorId);
+}
+
+function setEditorSlot(slot: "outside" | "inside") {
+  if (!assetEditor) return;
+  if (slot === "inside" && !assetEditor.interiorId) return;
+  assetEditor.slot = slot;
+  const gal = activeEditorGallery();
+  if (!gal) return;
+  assetEditor.previewUrl = gal.url;
+  assetEditor.previewHash = null;
+  assetEditor.history = [];
+  assetEditor.baselineHash = hashFromGalleryUrl(gal.url);
+  assetEditor.status = "";
+  renderSidebar();
+}
+
 function renderSidebar() {
   if (!session || !presets) return;
   const isOwner = !visitMode || true;
@@ -326,6 +404,7 @@ function renderSidebar() {
 
   const preset = presets.presets.find((p) => p.id === selectedPresetId)!;
   const gallery = presets.gallery.filter((g) => g.preset_id === selectedPresetId);
+  const isBuildingPreset = String(preset.kind) === "building";
 
   const shareUrl = `${location.origin}${location.pathname}?plot=${session.shareSlug}`;
 
@@ -335,6 +414,39 @@ function renderSidebar() {
       : selectedGalleryId
         ? "Click plot to place. Esc cancels. Arrows to walk. Drag to pan. Wheel to zoom."
         : "Arrows to walk. First touch on a building asks to enter. Drag to pan. Wheel to zoom.";
+
+  const editorGal = activeEditorGallery();
+  const editorHtml =
+    canBuild && assetEditor && editorGal
+      ? `<div class="panel-block stack asset-editor">
+        <h3>Edit art</h3>
+        <p class="muted">${editorGal.label} · prompt edit (1 credit)</p>
+        ${
+          assetEditor.interiorId
+            ? `<div class="row slot-toggle">
+                 <button type="button" data-slot="outside" class="${assetEditor.slot === "outside" ? "selected" : "ghost"}">Outside</button>
+                 <button type="button" data-slot="inside" class="${assetEditor.slot === "inside" ? "selected" : "ghost"}">Inside</button>
+               </div>`
+            : `<p class="muted">Outside only for this element.</p>`
+        }
+        <div class="asset-preview checker">
+          <img src="${assetUrl(assetEditor.previewUrl)}" alt="Asset preview" />
+        </div>
+        <label class="field">Prompt
+          <textarea id="edit-prompt" rows="3" placeholder="make the roof tiles greener..." maxlength="300"></textarea>
+        </label>
+        <div class="row">
+          <button id="edit-run" ${assetEditor.busy ? "disabled" : ""}>Edit</button>
+          <button id="edit-undo" class="secondary" ${assetEditor.history.length === 0 || assetEditor.busy ? "disabled" : ""}>Undo</button>
+          <button id="edit-reset" class="ghost" ${assetEditor.busy ? "disabled" : ""}>Reset</button>
+        </div>
+        <div class="row">
+          <button id="edit-apply" ${!assetEditor.previewHash || assetEditor.busy ? "disabled" : ""}>Apply</button>
+          <button id="edit-close" class="ghost">Close</button>
+        </div>
+        ${assetEditor.status ? `<p class="muted">${assetEditor.status}</p>` : ""}
+      </div>`
+      : "";
 
   sidebar.innerHTML = `
     <div class="stack">
@@ -353,13 +465,21 @@ function renderSidebar() {
             .filter((g) => g.gallery_kind !== "interior")
             .map(
               (g) => `
-            <button type="button" data-gal="${g.id}" class="${selectedGalleryId === g.id ? "selected" : ""}">
-              <img src="${assetUrl(g.url)}" alt="${g.label}" />
-              <span>${g.label}</span>
-            </button>`,
+            <div class="gallery-card ${selectedGalleryId === g.id ? "selected" : ""}">
+              <button type="button" data-gal="${g.id}" class="gallery-pick">
+                <img src="${assetUrl(g.url)}" alt="${g.label}" />
+                <span>${g.label}</span>
+              </button>
+              ${
+                isBuildingPreset
+                  ? `<button type="button" class="ghost gallery-edit" data-edit-gal="${g.id}">Edit art</button>`
+                  : ""
+              }
+            </div>`,
             )
             .join("")}
         </div>
+        ${editorHtml}
         <label class="field">Or prompt
           <textarea id="prompt" rows="3" placeholder="a two-storey cottage..."></textarea>
         </label>
@@ -401,6 +521,7 @@ function renderSidebar() {
     selectedPresetId = (e.target as HTMLSelectElement).value;
     selectedGalleryId = null;
     pendingGeneration = null;
+    assetEditor = null;
     scene.setFootprintPreview(null);
     renderSidebar();
   });
@@ -419,6 +540,30 @@ function renderSidebar() {
     });
   });
 
+  document.querySelectorAll("[data-edit-gal]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const id = (btn as HTMLElement).dataset.editGal;
+      if (id) openAssetEditor(id);
+    });
+  });
+
+  document.querySelectorAll("[data-slot]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const slot = (btn as HTMLElement).dataset.slot as "outside" | "inside";
+      setEditorSlot(slot);
+    });
+  });
+
+  document.getElementById("edit-run")?.addEventListener("click", () => void runAssetEdit());
+  document.getElementById("edit-undo")?.addEventListener("click", () => undoAssetEdit());
+  document.getElementById("edit-reset")?.addEventListener("click", () => resetAssetEdit());
+  document.getElementById("edit-apply")?.addEventListener("click", () => void applyAssetEditUi());
+  document.getElementById("edit-close")?.addEventListener("click", () => {
+    assetEditor = null;
+    renderSidebar();
+  });
+
   document.getElementById("gen-btn")?.addEventListener("click", () => void runGenerate());
   document.getElementById("accept-btn")?.addEventListener("click", () => void runAccept());
   document.getElementById("regen-btn")?.addEventListener("click", () => void runGenerate());
@@ -427,6 +572,98 @@ function renderSidebar() {
   });
 
   void refreshInventory();
+}
+
+async function refreshCredits() {
+  if (!session) return;
+  session.credits = await getCredits(session.userId);
+  const el = document.getElementById("credits");
+  if (el) el.textContent = String(session.credits);
+}
+
+async function runAssetEdit() {
+  if (!session || !assetEditor || assetEditor.busy) return;
+  const gal = activeEditorGallery();
+  if (!gal) return;
+  const prompt = (document.getElementById("edit-prompt") as HTMLTextAreaElement | null)?.value || "";
+  if (!prompt.trim()) {
+    assetEditor.status = "Enter a prompt to edit.";
+    renderSidebar();
+    return;
+  }
+  assetEditor.busy = true;
+  assetEditor.status = "Editing…";
+  renderSidebar();
+  try {
+    const sourceHash = assetEditor.previewHash || hashFromGalleryUrl(gal.url);
+    const result = await editAsset({
+      userId: session.userId,
+      galleryImageId: gal.id,
+      prompt,
+      sourceHash,
+    });
+    if (assetEditor.previewHash) assetEditor.history.push(assetEditor.previewHash);
+    else if (assetEditor.baselineHash) assetEditor.history.push(assetEditor.baselineHash);
+    assetEditor.previewHash = result.previewHash;
+    assetEditor.previewUrl = result.previewUrl;
+    assetEditor.status = `Preview ready (−${result.creditsCharged} credit). Apply to save.`;
+    await refreshCredits();
+  } catch (err) {
+    assetEditor.status = err instanceof Error ? err.message : "Edit failed";
+  } finally {
+    assetEditor.busy = false;
+    renderSidebar();
+  }
+}
+
+function undoAssetEdit() {
+  if (!assetEditor || assetEditor.history.length === 0) return;
+  const prev = assetEditor.history.pop()!;
+  assetEditor.previewHash = prev === assetEditor.baselineHash ? null : prev;
+  assetEditor.previewUrl = `/storage/game/${prev}.png`;
+  assetEditor.status = "Reverted one step.";
+  renderSidebar();
+}
+
+function resetAssetEdit() {
+  if (!assetEditor) return;
+  const gal = activeEditorGallery();
+  if (!gal) return;
+  assetEditor.previewHash = null;
+  assetEditor.history = [];
+  assetEditor.previewUrl = gal.url;
+  assetEditor.baselineHash = hashFromGalleryUrl(gal.url);
+  assetEditor.status = "Reset to gallery original.";
+  renderSidebar();
+}
+
+async function applyAssetEditUi() {
+  if (!session || !assetEditor?.previewHash || assetEditor.busy) return;
+  const gal = activeEditorGallery();
+  if (!gal) return;
+  assetEditor.busy = true;
+  assetEditor.status = "Applying…";
+  renderSidebar();
+  try {
+    const result = await applyAssetEdit({
+      userId: session.userId,
+      galleryImageId: gal.id,
+      previewHash: assetEditor.previewHash,
+    });
+    presets = await getPresets();
+    assetEditor.baselineHash = result.imageHash;
+    assetEditor.previewHash = null;
+    assetEditor.history = [];
+    assetEditor.previewUrl = result.url;
+    assetEditor.status = `Applied${result.designsUpdated ? ` · ${result.designsUpdated} placed design(s) updated` : ""}.`;
+    await refreshPlacements();
+    await refreshCredits();
+  } catch (err) {
+    assetEditor.status = err instanceof Error ? err.message : "Apply failed";
+  } finally {
+    assetEditor.busy = false;
+    renderSidebar();
+  }
 }
 
 async function placeSelected() {

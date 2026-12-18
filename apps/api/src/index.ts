@@ -22,6 +22,7 @@ import {
   verifyIdToken,
   webRedirect,
 } from "./services/googleAuth.js";
+import { applyGalleryEdit, editGalleryAsset } from "./services/assetEdit.js";
 import { placeGalleryDesign, removePlacement } from "./services/placement.js";
 import { ensurePilotUser, upsertUser } from "./services/users.js";
 
@@ -325,6 +326,35 @@ async function main() {
     try {
       attachInteriorImage(db, req.body.designId, req.body.userId, req.body.interiorHash);
       return { ok: true };
+    } catch (e) {
+      return httpErr(app, e);
+    }
+  });
+
+  app.post<{
+    Body: {
+      userId: string;
+      galleryImageId: string;
+      prompt: string;
+      sourceHash?: string;
+    };
+  }>("/assets/edit", async (req) => {
+    try {
+      return await editGalleryAsset(db, req.body);
+    } catch (e) {
+      return httpErr(app, e);
+    }
+  });
+
+  app.post<{
+    Body: {
+      userId: string;
+      galleryImageId: string;
+      previewHash: string;
+    };
+  }>("/assets/edit/apply", async (req) => {
+    try {
+      return applyGalleryEdit(db, req.body);
     } catch (e) {
       return httpErr(app, e);
     }

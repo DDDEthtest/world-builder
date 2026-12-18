@@ -24,6 +24,7 @@ import {
   facingFromStep,
   gridToScreen,
   inContactWithBuilding,
+  interiorCanvasSize,
   interiorEntryCell,
   placementLegal,
   screenToGrid,
@@ -174,7 +175,7 @@ export class PlotScene {
     this.entityLayer.addChild(this.avatar);
 
     this.centerOnEntrance();
-    this.drawGround();
+    await this.drawGround();
     this.bindInput();
     this.app.ticker.add(() => this.tick());
   }
@@ -273,7 +274,7 @@ export class PlotScene {
     this.entrance = interiorEntryCell(this.grid.width, this.grid.depth);
     this.avatarCell = { ...this.entrance };
     this.path = [];
-    this.drawGround();
+    await this.drawGround();
     this.redrawBlockTints();
     this.redrawPortalCues();
     this.centerOnEntrance();
@@ -293,7 +294,7 @@ export class PlotScene {
       this.avatarCell = { ...this.entrance };
     }
     this.path = [];
-    this.drawGround();
+    void this.drawGround();
     this.redrawBlockTints();
     this.redrawPortalCues();
     this.centerOnCell(this.avatarCell);
@@ -394,7 +395,7 @@ export class PlotScene {
     return true;
   }
 
-  private drawGround() {
+  private async drawGround() {
     this.groundLayer.removeChildren();
     for (let gx = 0; gx < this.grid.width; gx++) {
       for (let gy = 0; gy < this.grid.depth; gy++) {
@@ -419,12 +420,27 @@ export class PlotScene {
       }
     }
 
-    // Interior background hint
+    // Interior cutaway: pin formula canvas to the 8×8 floor diamond (not a magic offset).
     if (this.mode === "interior" && this.activeBuilding?.interiorImageUrl) {
-      const bg = Sprite.from(assetUrl(this.activeBuilding.interiorImageUrl));
-      bg.alpha = 0.85;
-      const origin = gridToScreen(0, 0);
-      bg.position.set(origin.sx - 256, origin.sy - 40);
+      const wallH = 4;
+      const { height: canvasH } = interiorCanvasSize(this.grid.width, this.grid.depth, wallH);
+      const back = gridToScreen(0, 0);
+      const front = gridToScreen(this.grid.width, this.grid.depth);
+      const floorH = (this.grid.width + this.grid.depth) * TILE_HALF_H;
+      const wallPx = canvasH - floorH;
+      const url = assetUrl(this.activeBuilding.interiorImageUrl);
+      let tex: Texture;
+      try {
+        tex = await Assets.load<Texture>(url);
+      } catch (err) {
+        console.warn(`Interior texture failed: ${url}`, err);
+        return;
+      }
+      const bg = new Sprite(tex);
+      bg.alpha = 0.92;
+      bg.anchor.set(0.5, 0);
+      bg.position.set((back.sx + front.sx) / 2, back.sy - wallPx);
+      // Under tiles so furniture/pathing diamonds stay readable; cutaway still shows through gaps.
       this.groundLayer.addChildAt(bg, 0);
     }
   }

@@ -145,6 +145,49 @@ export async function getInventory(userId: string) {
   );
 }
 
+export async function editAsset(body: {
+  userId: string;
+  galleryImageId: string;
+  prompt: string;
+  sourceHash?: string;
+}) {
+  return json<{
+    editId: string;
+    previewHash: string;
+    previewUrl: string;
+    sourceHash: string;
+    previousGalleryHash: string;
+    slot: "outside" | "inside";
+    creditsCharged: number;
+  }>(
+    await fetch(`${API}/assets/edit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+export async function applyAssetEdit(body: {
+  userId: string;
+  galleryImageId: string;
+  previewHash: string;
+}) {
+  return json<{
+    galleryImageId: string;
+    imageHash: string;
+    url: string;
+    previousHash: string;
+    designsUpdated: number;
+  }>(
+    await fetch(`${API}/assets/edit/apply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
 export function assetUrl(path: string): string {
   if (path.startsWith("http")) return path;
   return path.startsWith("/") ? path : `/${path}`;

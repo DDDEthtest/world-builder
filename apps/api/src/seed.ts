@@ -181,6 +181,10 @@ async function main() {
   const buildingExt2 = await loadOrBuildGalleryPng("preset_building_cottage_b.png", () =>
     makeBuildingSprite("#a8c5a0"),
   );
+  const cottageAInterior = await loadOrBuildGalleryPng(
+    "preset_building_cottage_a_interior.png",
+    () => makeInteriorSprite(),
+  );
   const interior = await makeInteriorSprite();
   const tree = await makeObjectSprite("tree", "#6aa84f");
   const statue = await makeObjectSprite("statue", "#9aa0a6");
@@ -208,6 +212,7 @@ async function main() {
 
   await addGallery(buildingId, buildingExt, "Cottage A", "exterior", 640, 640);
   await addGallery(buildingId, buildingExt2, "Cottage B", "exterior", 640, 640);
+  await addGallery(buildingId, cottageAInterior, "Cottage A interior", "interior", 512, 384);
   await addGallery(buildingId, interior, "Interior cutaway", "interior", 512, 384);
   await addGallery(solidId, tree, "Tree", "object", 64, 64);
   await addGallery(solidId, statue, "Statue", "object", 64, 64);
