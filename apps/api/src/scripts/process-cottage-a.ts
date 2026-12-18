@@ -32,9 +32,10 @@ async function main() {
   fs.mkdirSync(rawDir, { recursive: true });
   if (src !== rawOut) fs.writeFileSync(rawOut, input);
 
+  // 10×10 footprint: ~2 empty cells each side → inner ≈ 6/10 → padFraction 0.4
   const game = await processBuildingExterior(input, {
     flipX: false,
-    padFraction: 0.15,
+    padFraction: 0.4,
     fitMode: "center-footprint",
   });
   const meta = await (await import("sharp")).default(game).metadata();
