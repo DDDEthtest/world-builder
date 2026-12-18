@@ -9,6 +9,10 @@ export type GeminiGenerateInput = {
   prompt: string;
   referencePngs: Buffer[];
   aspectRatio: "1:1" | "4:3";
+  /** Prefer RGBA cutouts for game sprites (Nano Banana 3). */
+  transparentBackground?: boolean;
+  /** When true, omit aspectRatio so small in-place edits keep source framing. */
+  preserveFraming?: boolean;
 };
 
 export async function geminiGenerate(input: GeminiGenerateInput): Promise<Buffer> {
@@ -28,14 +32,21 @@ export async function geminiGenerate(input: GeminiGenerateInput): Promise<Buffer
   }
   parts.push({ text: input.prompt });
 
+  const imageConfig: Record<string, unknown> = {
+    imageSize: "1K",
+  };
+  if (!input.preserveFraming) {
+    imageConfig.aspectRatio = input.aspectRatio;
+  }
+  if (input.transparentBackground) {
+    imageConfig.background = "transparent";
+  }
+
   const body = {
     contents: [{ role: "user", parts }],
     generationConfig: {
       responseModalities: ["IMAGE", "TEXT"],
-      imageConfig: {
-        aspectRatio: input.aspectRatio,
-        imageSize: "1K",
-      },
+      imageConfig,
     },
   };
 

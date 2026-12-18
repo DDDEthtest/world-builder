@@ -41,8 +41,22 @@ export function placeGalleryDesign(
 
   const gal = db
     .prepare("SELECT * FROM preset_gallery WHERE id = ? AND preset_id = ?")
-    .get(opts.galleryImageId, opts.presetId) as { image_hash: string } | undefined;
+    .get(opts.galleryImageId, opts.presetId) as
+    | { image_hash: string; label: string; gallery_kind: string }
+    | undefined;
   if (!gal) throw Object.assign(new Error("gallery_not_found"), { statusCode: 404 });
+
+  /** Pair exterior gallery art with "{label} interior" when placing a building. */
+  let interiorImageHash: string | null = null;
+  if (preset.kind === "building" && gal.gallery_kind === "exterior") {
+    const paired = db
+      .prepare(
+        `SELECT image_hash FROM preset_gallery
+         WHERE preset_id = ? AND gallery_kind = 'interior' AND label = ?`,
+      )
+      .get(opts.presetId, `${gal.label} interior`) as { image_hash: string } | undefined;
+    interiorImageHash = paired?.image_hash ?? null;
+  }
 
   const footprint: PlacementLike = {
     gx: opts.gx,
@@ -108,8 +122,8 @@ export function placeGalleryDesign(
 
   const tx = db.transaction(() => {
     db.prepare(
-      `INSERT INTO designs (id, creator_id, preset_id, w, d, h, image_hash, collectible, edition_size, source, prompt_text)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'gallery', NULL)`,
+      `INSERT INTO designs (id, creator_id, preset_id, w, d, h, image_hash, interior_image_hash, collectible, edition_size, source, prompt_text)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'gallery', NULL)`,
     ).run(
       designId,
       opts.userId,
@@ -118,6 +132,7 @@ export function placeGalleryDesign(
       opts.d,
       opts.h,
       gal.image_hash,
+      interiorImageHash,
       collectible ? 1 : 0,
       editionSize,
     );
