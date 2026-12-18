@@ -29,6 +29,7 @@ import {
   screenToGrid,
   sameCell,
   spriteAnchor,
+  spriteGroundCenter,
   walkableCells,
   type ArrowKey,
   type Cell,
@@ -444,23 +445,23 @@ export class PlotScene {
         tex = Texture.WHITE;
       }
       const spr = new Sprite(tex);
-      const anchor = spriteAnchor(p.w, p.d, p.h || 1);
-      spr.anchor.set(anchor.ax / Math.max(spr.texture.width, 1), anchor.ay / Math.max(spr.texture.height, 1));
-      // After texture loads, fix anchor using known canvas size
-      const { sx, sy } = gridToScreen(p.gx + p.w, p.gy + p.d);
-      // Anchor maps to (gx+w, gy+d); sprite position at that screen point
-      spr.position.set(sx, sy);
-      // Better: position at footprint origin + use anchor
-      const origin = gridToScreen(p.gx, p.gy);
-      spr.anchor.set(0, 0);
-      // Use documented anchor in pixels relative to sprite
-      const aw = p.w * 32;
-      const ah = 16 * (p.w + p.d) + 32 * (p.h || 1);
-      spr.anchor.set(aw / (p.w + p.d) / 32, 1); // fallback
-      // Position so front corner of footprint sits at grid corner
-      const front = gridToScreen(p.gx + p.w, p.gy + p.d);
-      spr.anchor.set(aw / ((p.w + p.d) * 32), ah / (((p.w + p.d) * 16) + (p.h || 1) * 32));
-      spr.position.set(front.sx, front.sy);
+      const h = p.h || 1;
+      const canvasW = Math.max((p.w + p.d) * 32, 1);
+      const canvasH = Math.max((p.w + p.d) * 16 + h * 32, 1);
+      // Buildings: ground-center pin (equiv. for full cuboids; required for padded hand art).
+      // Objects: keep brief front-corner pin.
+      if (p.isBuilding) {
+        const ground = spriteGroundCenter(p.w, p.d, h);
+        const center = gridToScreen(p.gx + p.w / 2, p.gy + p.d / 2);
+        spr.anchor.set(ground.ax / canvasW, ground.ay / canvasH);
+        spr.position.set(center.sx, center.sy);
+      } else {
+        const front = gridToScreen(p.gx + p.w, p.gy + p.d);
+        const anchor = spriteAnchor(p.w, p.d, h);
+        spr.anchor.set(anchor.ax / canvasW, anchor.ay / canvasH);
+        spr.position.set(front.sx, front.sy);
+      }
+      const ah = canvasH;
       spr.eventMode = "static";
       spr.cursor = "pointer";
       spr.on("pointertap", (e: FederatedPointerEvent) => {
@@ -489,7 +490,6 @@ export class PlotScene {
         spr.addChild(label);
         this.stockLabels.set(p.id, label);
       }
-      void origin;
     }
 
     for (const p of sorted) {
