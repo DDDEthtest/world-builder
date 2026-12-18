@@ -1,18 +1,26 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { gridToScreen, spriteAnchor, spriteCanvasSize, interiorCanvasSize } from "./projection.js";
+import {
+  gridToScreen,
+  spriteAnchor,
+  spriteGroundCenter,
+  spriteCanvasSize,
+  interiorCanvasSize,
+} from "./projection.js";
 
 describe("projection", () => {
   it("maps object 1x1x1 to 64x64 with expected anchor", () => {
     const size = spriteCanvasSize(1, 1, 1);
     assert.deepEqual(size, { width: 64, height: 64 });
     assert.deepEqual(spriteAnchor(1, 1, 1), { ax: 32, ay: 64 });
+    assert.deepEqual(spriteGroundCenter(1, 1, 1), { ax: 32, ay: 48 });
   });
 
   it("maps building 10x10x10 to 640x640", () => {
     const size = spriteCanvasSize(10, 10, 10);
     assert.deepEqual(size, { width: 640, height: 640 });
     assert.deepEqual(spriteAnchor(10, 10, 10), { ax: 320, ay: 640 });
+    assert.deepEqual(spriteGroundCenter(10, 10, 10), { ax: 320, ay: 480 });
   });
 
   it("uses 2:1 dimetric screen mapping", () => {

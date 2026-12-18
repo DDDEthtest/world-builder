@@ -27,6 +27,19 @@ export function spriteAnchor(w: number, d: number, h: number): { ax: number; ay:
   };
 }
 
+/**
+ * Ground-plane center of the footprint diamond in sprite pixels.
+ * Maps to grid point (gx + w/2, gy + d/2). Equivalent to front-corner
+ * pin for full-volume cuboids; required for padded / centered hand art.
+ */
+export function spriteGroundCenter(w: number, d: number, h: number): { ax: number; ay: number } {
+  const floorH = TILE_HALF_H * (w + d);
+  return {
+    ax: TILE_HALF_W * w,
+    ay: BLOCK_HEIGHT_PX * h + floorH / 2,
+  };
+}
+
 /** Inverse: approximate grid cell under a screen point (gz=0 plane). */
 export function screenToGrid(sx: number, sy: number): { gx: number; gy: number } {
   const gx = (sy / TILE_HALF_H + sx / TILE_HALF_W) / 2;

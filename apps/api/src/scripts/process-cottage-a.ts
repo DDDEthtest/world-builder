@@ -15,6 +15,8 @@ const rawDir = path.join(repoRoot, "assets/gallery/raw");
 const rawOut = path.join(rawDir, "cottage-a-reference.png");
 
 const candidates = [
+  "/cursor/stores/self/media/sprite-placement/cottage1-original.png",
+  "/cursor/stores/bc-91120d4e-7f76-42ee-ba9c-00f1a90be37f/media/sprite-placement/cottage1-original.png",
   "/cursor/stores/self/media/gallery-art/cottage-reference.png",
   "/cursor/stores/bc-91120d4e-7f76-42ee-ba9c-00f1a90be37f/media/gallery-art/cottage-reference.png",
   path.join(rawDir, "cottage-a-reference.png"),
@@ -30,7 +32,11 @@ async function main() {
   fs.mkdirSync(rawDir, { recursive: true });
   if (src !== rawOut) fs.writeFileSync(rawOut, input);
 
-  const game = await processBuildingExterior(input, { flipX: true });
+  const game = await processBuildingExterior(input, {
+    flipX: false,
+    padFraction: 0.15,
+    fitMode: "center-footprint",
+  });
   const meta = await (await import("sharp")).default(game).metadata();
   if (meta.width !== 640 || meta.height !== 640) {
     throw new Error(`Expected 640×640, got ${meta.width}×${meta.height}`);
