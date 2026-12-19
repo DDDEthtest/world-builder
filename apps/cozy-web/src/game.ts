@@ -4,7 +4,11 @@ import { catalogByCategory, getCatalogItem } from "./catalog";
 import { CozyAudio } from "./audio";
 import { HistoryStack } from "./history";
 import { createAvatar, animateAvatar } from "./mesh/avatar";
-import { buildMesh, setNightGlow } from "./mesh/buildMesh";
+import { buildMesh, disposeObject, setNightGlow } from "./mesh/buildMesh";
+import { MeadowDressing } from "./mesh/dressing";
+import { tintFoliage } from "./mesh/foliage";
+import { SceneGrade } from "./mesh/grade";
+import { paintSky } from "./mesh/sky";
 import {
   TerrainMesh,
   footprintWorldCenter,
@@ -40,10 +44,14 @@ export class CozyGame {
   private audio = new CozyAudio();
   private hud: Hud;
   private terrain: TerrainMesh;
+  private dressing = new MeadowDressing();
+  private grade: SceneGrade;
   private avatar: THREE.Group;
   private objectsGroup = new THREE.Group();
   private ghost: THREE.Group | null = null;
   private objectMeshes = new Map<string, THREE.Group>();
+  private sky: THREE.CanvasTexture | null = null;
+  private skyNight = -1;
 
   private tab: TabId = "walk";
   private selectedDefId: string | null = "house";
@@ -62,6 +70,7 @@ export class CozyGame {
   private painting = false;
   private movePickId: string | null = null;
   private night = false;
+  private nightAmount = 0;
   private lastAutosave = 0;
   private pointer = new THREE.Vector2();
   private raycaster = new THREE.Raycaster();
@@ -92,12 +101,13 @@ export class CozyGame {
       200,
     );
 
-    this.scene.background = new THREE.Color(COLORS.skyDay);
-    this.scene.fog = new THREE.Fog(COLORS.fogDay, 40, 90);
+    this.scene.fog = new THREE.Fog(COLORS.fogDay, 42, 95);
+    this.applySky(0);
 
     this.setupLights();
     this.terrain = new TerrainMesh(this.state.size);
     this.scene.add(this.terrain.group);
+    this.scene.add(this.dressing.group);
     this.scene.add(this.objectsGroup);
 
     this.avatar = createAvatar();
@@ -105,6 +115,8 @@ export class CozyGame {
 
     this.petalSystem = this.createPetals();
     this.scene.add(this.petalSystem);
+
+    this.grade = new SceneGrade(this.renderer, this.scene, this.camera);
 
     this.hud = new Hud(hudRoot, {
       onTab: (t) => this.setTab(t),
@@ -159,7 +171,7 @@ export class CozyGame {
   }
 
   private createPetals(): THREE.Points {
-    const n = 40;
+    const n = 48;
     const positions = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
       positions[i * 3] = (Math.random() - 0.5) * PLOT_SIZE;
@@ -170,7 +182,7 @@ export class CozyGame {
     geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
     const mat = new THREE.PointsMaterial({
       color: 0xf2a0c0,
-      size: 0.15,
+      size: 0.16,
       transparent: true,
       opacity: 0.85,
       depthWrite: false,
@@ -178,14 +190,31 @@ export class CozyGame {
     return new THREE.Points(geo, mat);
   }
 
+  private applySky(night: number): void {
+    const bucket = night > 0.5 ? 1 : 0;
+    if (bucket === this.skyNight && this.sky) return;
+    this.skyNight = bucket;
+    this.sky?.dispose();
+    this.sky = paintSky(night);
+    this.scene.background = this.sky;
+  }
+
+  private refreshDressing(): void {
+    const occupied = new Set(occupancyMap(this.state).keys());
+    this.dressing.rebuild(this.state.tiles, this.state.objects, this.state.size, occupied);
+    tintFoliage(this.dressing.group, this.nightAmount);
+  }
+
   private reloadFromState(resetCam = false): void {
     this.terrain.rebuild(this.state.tiles);
+    this.terrain.setGridVisible(this.tab !== "walk");
     for (const [, mesh] of this.objectMeshes) {
       this.objectsGroup.remove(mesh);
-      this.disposeGroup(mesh);
+      disposeObject(mesh);
     }
     this.objectMeshes.clear();
     for (const obj of this.state.objects) this.spawnObjectMesh(obj);
+    this.refreshDressing();
 
     const c = tileWorldCenter(this.state.player.x, this.state.player.z, this.state.size);
     this.playerPos.set(c.x, 0, c.z);
@@ -211,18 +240,7 @@ export class CozyGame {
     this.objectsGroup.add(mesh);
     this.objectMeshes.set(obj.id, mesh);
     setNightGlow(mesh, this.night);
-  }
-
-  private disposeGroup(g: THREE.Object3D): void {
-    g.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.isMesh) {
-        m.geometry.dispose();
-        const mat = m.material;
-        if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
-        else (mat as THREE.Material).dispose?.();
-      }
-    });
+    tintFoliage(mesh, this.nightAmount);
   }
 
   private setTab(tab: TabId): void {
@@ -234,6 +252,7 @@ export class CozyGame {
     this.movePickId = null;
     this.clearGhost();
     this.hud.setActiveTab(tab);
+    this.terrain.setGridVisible(tab !== "walk");
 
     if (tab === "terrain") {
       this.hud.showPaletteItems("terrain", undefined, undefined, this.terrainBrush);
@@ -268,7 +287,7 @@ export class CozyGame {
   private clearGhost(): void {
     if (this.ghost) {
       this.scene.remove(this.ghost);
-      this.disposeGroup(this.ghost);
+      disposeObject(this.ghost);
       this.ghost = null;
     }
   }
@@ -330,7 +349,7 @@ export class CozyGame {
   }
 
   private screenshot(): void {
-    this.renderer.render(this.scene, this.camera);
+    this.grade.render();
     const url = this.canvas.toDataURL("image/png");
     const a = document.createElement("a");
     a.href = url;
@@ -485,11 +504,15 @@ export class CozyGame {
     this.ghost.visible = true;
     this.ghost.position.set(pos.x, 0.05, pos.z);
     this.ghost.rotation.y = -this.placementRot * (Math.PI / 2);
+    const tint = valid ? "#7ddea0" : "#e88a8a";
     this.ghost.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (!m.isMesh) return;
-      const mat = m.material as THREE.MeshToonMaterial;
-      if (mat.color) mat.color.set(valid ? "#7ddea0" : "#e88a8a");
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of mats) {
+        const colored = mat as THREE.MeshToonMaterial;
+        if (colored.color) colored.color.set(tint);
+      }
     });
   }
 
@@ -498,8 +521,10 @@ export class CozyGame {
       /* history already pushed on pointerdown */
     }
     paintTerrain(this.state.tiles, x, z, this.terrainBrush, this.state.size);
-    // rebuild nearby for sand shores — simple full rebuild is fine at 32²
     this.terrain.rebuild(this.state.tiles);
+    this.terrain.setGridVisible(this.tab !== "walk");
+    this.terrain.setNight(this.nightAmount);
+    this.refreshDressing();
     this.audio.paint();
     this.persistSoon();
   }
@@ -522,6 +547,7 @@ export class CozyGame {
     };
     this.state.objects.push(obj);
     this.spawnObjectMesh(obj);
+    this.refreshDressing();
     const mesh = this.objectMeshes.get(obj.id);
     if (mesh) {
       mesh.scale.set(1.15, 0.85, 1.15);
@@ -549,9 +575,10 @@ export class CozyGame {
     const mesh = this.objectMeshes.get(id);
     if (mesh) {
       this.objectsGroup.remove(mesh);
-      this.disposeGroup(mesh);
+      disposeObject(mesh);
       this.objectMeshes.delete(id);
     }
+    this.refreshDressing();
     this.audio.erase();
     this.persistSoon();
   }
@@ -598,6 +625,7 @@ export class CozyGame {
     }
     this.movePickId = null;
     this.clearGhost();
+    this.refreshDressing();
     this.audio.plop();
     this.persistSoon();
   }
@@ -607,14 +635,12 @@ export class CozyGame {
       x: Math.round(worldToTile(this.playerPos.x, this.playerPos.z, this.state.size).x),
       z: Math.round(worldToTile(this.playerPos.x, this.playerPos.z, this.state.size).z),
     };
-    // better: use actual tile from player
     const st = worldToTile(this.playerPos.x, this.playerPos.z, this.state.size);
     start.x = st.x;
     start.z = st.z;
     const walkable = walkableSet(this.state);
     const path = astar(start, { x, z }, walkable);
     if (!path || path.length < 2) {
-      // try adjacent walkable if goal blocked
       return;
     }
     this.path = path.slice(1);
@@ -634,8 +660,8 @@ export class CozyGame {
     dl.position.set(2, 4, 3);
     thumbScene.add(dl);
     const cam = new THREE.PerspectiveCamera(35, 1, 0.1, 50);
-    cam.position.set(2.2, 2.4, 2.2);
-    cam.lookAt(0, 0.4, 0);
+    cam.position.set(2.8, 2.8, 2.8);
+    cam.lookAt(0, 0.8, 0);
 
     for (const item of [
       ...catalogByCategory("build"),
@@ -648,7 +674,7 @@ export class CozyGame {
       const url = thumbRenderer.domElement.toDataURL("image/png");
       this.hud.setThumb(item.id, url);
       thumbScene.remove(mesh);
-      this.disposeGroup(mesh);
+      disposeObject(mesh);
     }
     thumbRenderer.dispose();
   }
@@ -659,38 +685,51 @@ export class CozyGame {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.grade.resize(w, h, this.renderer.getPixelRatio());
+  }
+
+  private nightFromClock(t: number): number {
+    if (t >= 0.22 && t <= 0.72) return 0;
+    if (t < 0.16 || t > 0.8) return 1;
+    if (t < 0.22) return 1 - (t - 0.16) / 0.06;
+    return (t - 0.72) / 0.08;
   }
 
   private applyDayNight(force = false): void {
     const phase = ((this.state.dayOffsetMs % DAY_LENGTH_MS) + DAY_LENGTH_MS) % DAY_LENGTH_MS;
     const t = phase / DAY_LENGTH_MS;
-    // day 0.2–0.75, night otherwise
-    const night = t < 0.2 || t > 0.75;
-    if (night === this.night && !force) {
+    const amount = this.nightFromClock(t);
+    const night = amount > 0.55;
+    const changed = night !== this.night || force || Math.abs(amount - this.nightAmount) > 0.02;
+    this.nightAmount = amount;
+    this.night = night;
+    if (!changed) {
       this.updateClockLabel(t, night);
       return;
     }
-    this.night = night;
+
     const sun = this.scene.getObjectByName("sun") as THREE.DirectionalLight;
     const amb = this.scene.getObjectByName("amb") as THREE.AmbientLight;
-    if (night) {
-      this.scene.background = new THREE.Color(COLORS.skyNight);
-      this.scene.fog = new THREE.Fog(COLORS.fogNight, 25, 70);
-      if (sun) {
-        sun.color.set("#8aa0d0");
-        sun.intensity = 0.35;
-      }
-      if (amb) amb.intensity = 0.35;
-    } else {
-      this.scene.background = new THREE.Color(COLORS.skyDay);
-      this.scene.fog = new THREE.Fog(COLORS.fogDay, 40, 90);
-      if (sun) {
-        sun.color.set("#ffe0b0");
-        sun.intensity = 1.05;
-      }
-      if (amb) amb.intensity = 0.7;
+    const hemi = this.scene.getObjectByName("hemi") as THREE.HemisphereLight;
+    this.scene.fog = new THREE.Fog(
+      night ? COLORS.fogNight : COLORS.fogDay,
+      night ? 28 : 42,
+      night ? 72 : 95,
+    );
+    if (sun) {
+      sun.color.set(night ? "#8aa0d0" : "#ffe0b0");
+      sun.intensity = THREE.MathUtils.lerp(1.05, 0.32, amount);
     }
-    for (const mesh of this.objectMeshes.values()) setNightGlow(mesh, night);
+    if (amb) amb.intensity = THREE.MathUtils.lerp(0.7, 0.32, amount);
+    if (hemi) hemi.intensity = THREE.MathUtils.lerp(0.35, 0.12, amount);
+    this.applySky(amount);
+    this.terrain.setNight(amount);
+    this.grade.setNight(amount);
+    for (const mesh of this.objectMeshes.values()) {
+      setNightGlow(mesh, night);
+      tintFoliage(mesh, amount);
+    }
+    tintFoliage(this.dressing.group, amount);
     this.updateClockLabel(t, night);
   }
 
@@ -708,7 +747,6 @@ export class CozyGame {
   private updateCamera(dtFactor: number): void {
     this.camTarget.lerp(this.playerPos, 1 - Math.pow(1 - CAMERA.followLerp, dtFactor));
     const yaw = this.camDesiredYaw;
-    // smooth yaw
     const offset = new THREE.Vector3(
       Math.sin(yaw) * this.camDistance * Math.cos(CAMERA.pitch),
       this.camDistance * Math.sin(CAMERA.pitch),
@@ -726,7 +764,6 @@ export class CozyGame {
     if (this.keys.has("a") || this.keys.has("ArrowLeft")) dx -= 1;
     if (this.keys.has("d") || this.keys.has("ArrowRight")) dx += 1;
 
-    // rotate keyboard relative to camera yaw
     if (dx !== 0 || dz !== 0) {
       this.path = [];
       const yaw = this.camDesiredYaw;
@@ -782,15 +819,41 @@ export class CozyGame {
     if (walkable.has(`${t2.x},${t2.z}`)) this.playerPos.z = next.z;
   }
 
+  private faceLeaves(): void {
+    const turn = (root: THREE.Object3D) => {
+      root.traverse((obj) => {
+        if (!obj.userData.leaf) return;
+        obj.quaternion.copy(this.camera.quaternion);
+        const parent = obj.parent;
+        if (parent) {
+          const pq = new THREE.Quaternion();
+          parent.getWorldQuaternion(pq);
+          obj.quaternion.premultiply(pq.invert());
+        }
+      });
+    };
+    for (const mesh of this.objectMeshes.values()) turn(mesh);
+    if (this.ghost) turn(this.ghost);
+  }
+
+  private spinMills(dt: number): void {
+    for (const mesh of this.objectMeshes.values()) {
+      const spin = mesh.userData.spin as THREE.Object3D | undefined;
+      if (spin) spin.rotation.z += dt * 0.8;
+    }
+  }
+
   private frame(): void {
     const dt = Math.min(this.clock.getDelta(), 0.05);
     this.state.dayOffsetMs += dt * 1000;
     this.updatePlayer(dt);
     this.updateCamera(dt * 60);
     this.terrain.updateWater(this.clock.elapsedTime);
+    this.dressing.update(this.clock.elapsedTime);
     this.applyDayNight();
+    this.faceLeaves();
+    this.spinMills(dt);
 
-    // petals drift
     const pos = this.petalSystem.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < pos.count; i++) {
       let y = pos.getY(i) - dt * (0.3 + (i % 5) * 0.05);
@@ -805,22 +868,12 @@ export class CozyGame {
     }
     pos.needsUpdate = true;
 
-    // soft sway on plants
-    for (const [id, mesh] of this.objectMeshes) {
-      const obj = this.state.objects.find((o) => o.id === id);
-      if (!obj) continue;
-      const def = getCatalogItem(obj.defId, this.state.customDefs);
-      if (def?.category === "plants") {
-        mesh.rotation.z = Math.sin(this.clock.elapsedTime * 1.3 + obj.x) * 0.03;
-      }
-    }
-
     this.lastAutosave += dt * 1000;
     if (this.lastAutosave >= AUTOSAVE_MS) {
       this.lastAutosave = 0;
       saveWorld(this.state);
     }
 
-    this.renderer.render(this.scene, this.camera);
+    this.grade.render();
   }
 }
