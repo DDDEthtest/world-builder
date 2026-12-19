@@ -48,31 +48,52 @@ export function createSeedWorld(): WorldState {
   const size = PLOT_SIZE;
   const tiles: Terrain[] = Array.from({ length: size * size }, () => "grass");
 
-  // Short path from spawn toward house
-  for (let x = 14; x <= 17; x++) tiles[idx(x, 18, size)] = "path";
-  for (let z = 15; z <= 18; z++) tiles[idx(16, z, size)] = "path";
+  for (let z = 15; z <= 21; z++) tiles[idx(16, z, size)] = "path";
+  for (let x = 12; x <= 18; x++) tiles[idx(x, 17, size)] = "path";
+  for (let x = 8; x <= 12; x++) tiles[idx(x, 12, size)] = "path";
 
-  // Small pond corner
-  for (let x = 4; x <= 6; x++) {
-    for (let z = 4; z <= 6; z++) tiles[idx(x, z, size)] = "water";
-  }
+  const pond = [
+    [4, 5],
+    [5, 5],
+    [6, 5],
+    [3, 6],
+    [4, 6],
+    [5, 6],
+    [6, 6],
+    [7, 6],
+    [4, 7],
+    [5, 7],
+    [6, 7],
+    [5, 8],
+  ];
+  for (const [x, z] of pond) tiles[idx(x, z, size)] = "water";
   autoSandShores(tiles, size);
 
   const objects: WorldObject[] = [
     { id: makeObjId(), defId: "house", x: 14, z: 12, rotation: 0 },
-    { id: makeObjId(), defId: "fruit-tree", x: 10, z: 10, rotation: 0 },
-    { id: makeObjId(), defId: "cherry-tree", x: 20, z: 11, rotation: 0 },
-    { id: makeObjId(), defId: "pine", x: 8, z: 20, rotation: 0 },
+    { id: makeObjId(), defId: "fruit-tree", x: 9, z: 9, rotation: 0 },
+    { id: makeObjId(), defId: "cherry-tree", x: 21, z: 10, rotation: 0 },
+    { id: makeObjId(), defId: "pine", x: 7, z: 18, rotation: 0 },
+    { id: makeObjId(), defId: "pine", x: 24, z: 8, rotation: 0 },
+    { id: makeObjId(), defId: "bush", x: 20, z: 16, rotation: 0 },
+    { id: makeObjId(), defId: "bush", x: 11, z: 16, rotation: 0 },
     { id: makeObjId(), defId: "flowers-pink", x: 12, z: 16, rotation: 0 },
-    { id: makeObjId(), defId: "flowers-yellow", x: 18, z: 17, rotation: 0 },
-    { id: makeObjId(), defId: "flowers-blue", x: 11, z: 14, rotation: 0 },
+    { id: makeObjId(), defId: "flowers-yellow", x: 18, z: 18, rotation: 0 },
+    { id: makeObjId(), defId: "flowers-blue", x: 10, z: 14, rotation: 0 },
+    { id: makeObjId(), defId: "flowers-pink", x: 19, z: 17, rotation: 0 },
+    { id: makeObjId(), defId: "fence", x: 12, z: 15, rotation: 0 },
     { id: makeObjId(), defId: "fence", x: 13, z: 15, rotation: 0 },
-    { id: makeObjId(), defId: "fence", x: 14, z: 15, rotation: 0 },
-    { id: makeObjId(), defId: "fence", x: 15, z: 15, rotation: 0 },
-    { id: makeObjId(), defId: "streetlamp", x: 17, z: 16, rotation: 0 },
-    { id: makeObjId(), defId: "bench", x: 18, z: 14, rotation: 1 },
-    { id: makeObjId(), defId: "bush", x: 21, z: 15, rotation: 0 },
+    { id: makeObjId(), defId: "fence", x: 17, z: 15, rotation: 0 },
+    { id: makeObjId(), defId: "fence", x: 18, z: 15, rotation: 0 },
+    { id: makeObjId(), defId: "streetlamp", x: 18, z: 16, rotation: 0 },
+    { id: makeObjId(), defId: "bench", x: 19, z: 13, rotation: 1 },
     { id: makeObjId(), defId: "mailbox", x: 13, z: 16, rotation: 0 },
+    { id: makeObjId(), defId: "flower-pot", x: 17, z: 14, rotation: 0 },
+    { id: makeObjId(), defId: "rock", x: 8, z: 14, rotation: 0 },
+    { id: makeObjId(), defId: "stump", x: 22, z: 19, rotation: 0 },
+    { id: makeObjId(), defId: "signpost", x: 18, z: 20, rotation: 0 },
+    { id: makeObjId(), defId: "well", x: 23, z: 14, rotation: 0 },
+    { id: makeObjId(), defId: "bush", x: 8, z: 7, rotation: 0 },
   ];
 
   return {

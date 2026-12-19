@@ -2,14 +2,10 @@ import * as THREE from "three";
 import { COLORS, PLOT_SIZE, TILE } from "../config";
 import { idx } from "../world";
 import type { Terrain } from "../types";
-import { cachedToon } from "./materials";
+import { getToonGradient } from "./materials";
+import { paintShade } from "./shade";
 
-const TERRAIN_Y: Record<Terrain, number> = {
-  grass: 0,
-  path: 0,
-  sand: 0,
-  water: -0.18,
-};
+const PX = 20;
 
 export function tileWorldCenter(
   x: number,
@@ -47,103 +43,333 @@ export function footprintWorldCenter(
   return { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
 }
 
+function hash2(x: number, z: number): number {
+  const n = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
+  return n - Math.floor(n);
+}
+
+function tileAt(tiles: Terrain[], x: number, z: number, size: number): Terrain | null {
+  if (x < 0 || z < 0 || x >= size || z >= size) return null;
+  return tiles[idx(x, z, size)] ?? null;
+}
+
 export class TerrainMesh {
   readonly group = new THREE.Group();
-  private tileMeshes: (THREE.Mesh | null)[] = [];
-  private waterMats: THREE.MeshToonMaterial[] = [];
   private size: number;
+  private ground: THREE.Mesh | null = null;
+  private water: THREE.Mesh | null = null;
+  private sea: THREE.Mesh | null = null;
+  private cliff: THREE.Mesh | null = null;
+  private grid: THREE.LineSegments | null = null;
+  private groundTex: THREE.CanvasTexture | null = null;
+  private waterTex: THREE.CanvasTexture | null = null;
+  private groundMat: THREE.MeshToonMaterial | null = null;
+  private waterMat: THREE.MeshToonMaterial | null = null;
+  private seaMat: THREE.MeshToonMaterial | null = null;
+  private night = 0;
+  private gridVisible = false;
 
   constructor(size = PLOT_SIZE) {
     this.size = size;
-    this.tileMeshes = Array(size * size).fill(null);
+  }
+
+  setGridVisible(visible: boolean): void {
+    this.gridVisible = visible;
+    if (this.grid) this.grid.visible = visible;
+  }
+
+  setNight(night: number): void {
+    this.night = night;
+    const tint = new THREE.Color().setRGB(
+      THREE.MathUtils.lerp(1, 0.62, night),
+      THREE.MathUtils.lerp(1, 0.7, night),
+      THREE.MathUtils.lerp(1, 0.95, night),
+    );
+    this.groundMat?.color.copy(tint);
+    this.waterMat?.color.set(night > 0.5 ? "#3d6f8c" : "#ffffff");
+    this.seaMat?.color.set(night > 0.5 ? "#1d3c58" : COLORS.water);
   }
 
   rebuild(tiles: Terrain[]): void {
-    while (this.group.children.length) {
-      const c = this.group.children.pop()!;
-      this.disposeObject(c);
-    }
-    this.waterMats = [];
-    this.tileMeshes = Array(this.size * this.size).fill(null);
+    this.clear();
 
-    // Island dirt slab
-    const slab = new THREE.Mesh(
-      new THREE.BoxGeometry(this.size + 0.4, 0.8, this.size + 0.4),
-      cachedToon(COLORS.dirt),
-    );
-    slab.position.y = -0.55;
-    slab.receiveShadow = true;
-    slab.castShadow = true;
-    this.group.add(slab);
+    this.groundTex = this.paintGround(tiles);
+    this.groundMat = new THREE.MeshToonMaterial({
+      map: this.groundTex,
+      gradientMap: getToonGradient(),
+    });
+    const groundGeo = new THREE.PlaneGeometry(this.size, this.size);
+    groundGeo.rotateX(-Math.PI / 2);
+    this.ground = new THREE.Mesh(groundGeo, this.groundMat);
+    this.ground.position.y = 0.03;
+    this.ground.receiveShadow = true;
+    this.group.add(this.ground);
 
-    // Surrounding water ring (decorative)
-    const ring = new THREE.Mesh(
-      new THREE.BoxGeometry(this.size + 8, 0.3, this.size + 8),
-      new THREE.MeshToonMaterial({
-        color: COLORS.water,
-        transparent: true,
-        opacity: 0.85,
-      }),
-    );
-    ring.position.y = -0.55;
-    this.group.add(ring);
-
-    for (let z = 0; z < this.size; z++) {
-      for (let x = 0; x < this.size; x++) {
-        this.rebuildTile(x, z, tiles[idx(x, z, this.size)]!);
-      }
-    }
-  }
-
-  rebuildTile(x: number, z: number, type: Terrain): void {
-    const i = idx(x, z, this.size);
-    const old = this.tileMeshes[i];
-    if (old) {
-      this.group.remove(old);
-      this.disposeObject(old);
-      this.tileMeshes[i] = null;
+    this.waterTex = this.paintRipple();
+    this.waterMat = new THREE.MeshToonMaterial({
+      map: this.waterTex,
+      color: "#ffffff",
+      transparent: true,
+      opacity: 0.72,
+      gradientMap: getToonGradient(),
+      depthWrite: false,
+    });
+    const waterGeo = this.waterGeometry(tiles);
+    if (waterGeo) {
+      this.water = new THREE.Mesh(waterGeo, this.waterMat);
+      this.water.position.y = 0.045;
+      this.water.receiveShadow = true;
+      this.group.add(this.water);
     }
 
-    const { x: wx, z: wz } = tileWorldCenter(x, z, this.size);
-    const checker = (x + z) % 2 === 0;
-    let color = COLORS.grassA;
-    if (type === "grass") color = checker ? COLORS.grassA : COLORS.grassB;
-    else if (type === "path") color = COLORS.path;
-    else if (type === "sand") color = COLORS.sand;
-    else if (type === "water") color = COLORS.water;
+    const cliffGeo = new THREE.BoxGeometry(this.size + 0.9, 5.2, this.size + 0.9, 1, 5, 1);
+    paintShade(cliffGeo, 0.22);
+    this.paintCliffBands(cliffGeo);
+    const cliffMat = new THREE.MeshToonMaterial({
+      vertexColors: true,
+      gradientMap: getToonGradient(),
+      color: "#ffffff",
+    });
+    this.cliff = new THREE.Mesh(cliffGeo, cliffMat);
+    this.cliff.position.y = -2.62;
+    this.cliff.castShadow = true;
+    this.cliff.receiveShadow = true;
+    this.group.add(this.cliff);
 
-    const mat = new THREE.MeshToonMaterial({ color });
-    if (type === "water") {
-      mat.transparent = true;
-      mat.opacity = 0.9;
-      this.waterMats.push(mat);
-    }
+    this.seaMat = new THREE.MeshToonMaterial({
+      color: COLORS.water,
+      transparent: true,
+      opacity: 0.92,
+      gradientMap: getToonGradient(),
+    });
+    const seaGeo = new THREE.CircleGeometry(this.size * 0.95, 48);
+    seaGeo.rotateX(-Math.PI / 2);
+    this.sea = new THREE.Mesh(seaGeo, this.seaMat);
+    this.sea.position.y = -1.85;
+    this.group.add(this.sea);
 
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.16, 0.98), mat);
-    mesh.position.set(wx, TERRAIN_Y[type], wz);
-    mesh.receiveShadow = true;
-    mesh.userData.tile = { x, z };
-    this.group.add(mesh);
-    this.tileMeshes[i] = mesh;
+    this.grid = this.buildGrid();
+    this.grid.visible = this.gridVisible;
+    this.group.add(this.grid);
+    this.setNight(this.night);
   }
 
   updateWater(t: number): void {
-    for (const m of this.waterMats) {
-      const c = m.color;
-      const pulse = 0.92 + Math.sin(t * 1.5 + c.g * 10) * 0.04;
-      m.opacity = pulse;
+    if (this.waterTex) {
+      this.waterTex.offset.x = (t * 0.015) % 1;
+      this.waterTex.offset.y = (t * 0.01) % 1;
+    }
+    if (this.sea) this.sea.position.y = -1.85 + Math.sin(t * 0.7) * 0.03;
+  }
+
+  private paintGround(tiles: Terrain[]): THREE.CanvasTexture {
+    const canvas = document.createElement("canvas");
+    canvas.width = this.size * PX;
+    canvas.height = this.size * PX;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = COLORS.grassA;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    for (let z = 0; z < this.size; z++) {
+      for (let x = 0; x < this.size; x++) {
+        const type = tiles[idx(x, z, this.size)]!;
+        const cx = (x + 0.5) * PX;
+        const cz = (z + 0.5) * PX;
+        if (type === "grass") {
+          const n = hash2(x, z);
+          ctx.fillStyle = n > 0.55 ? COLORS.grassB : COLORS.grassA;
+          ctx.globalAlpha = 0.85;
+          ctx.beginPath();
+          ctx.ellipse(cx, cz, PX * 0.72, PX * 0.62, n, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
+      }
+    }
+
+    this.stampSoft(ctx, tiles, "sand", COLORS.sand, PX * 0.78);
+    this.stampSoft(ctx, tiles, "path", COLORS.path, PX * 0.92);
+    this.stampSoft(ctx, tiles, "water", "#4aa3c4", PX * 0.62);
+    this.connect(ctx, tiles, "path", COLORS.path, PX * 0.62);
+    this.connect(ctx, tiles, "water", "#4aa3c4", PX * 0.5);
+
+    ctx.fillStyle = "rgba(70, 110, 70, 0.18)";
+    for (let i = 0; i < this.size * 18; i++) {
+      const x = hash2(i, 2.2) * canvas.width;
+      const y = hash2(i, 8.4) * canvas.height;
+      ctx.fillRect(x, y, 1.4, 1.4);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  private stampSoft(
+    ctx: CanvasRenderingContext2D,
+    tiles: Terrain[],
+    type: Terrain,
+    color: string,
+    radius: number,
+  ): void {
+    for (let z = 0; z < this.size; z++) {
+      for (let x = 0; x < this.size; x++) {
+        if (tiles[idx(x, z, this.size)] !== type) continue;
+        const cx = (x + 0.5) * PX;
+        const cz = (z + 0.5) * PX;
+        const g = ctx.createRadialGradient(cx, cz, radius * 0.25, cx, cz, radius);
+        g.addColorStop(0, color);
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(cx, cz, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   }
 
-  private disposeObject(obj: THREE.Object3D): void {
-    obj.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.isMesh) {
-        m.geometry.dispose();
-        const mat = m.material;
-        if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
-        else (mat as THREE.Material).dispose();
+  private connect(
+    ctx: CanvasRenderingContext2D,
+    tiles: Terrain[],
+    type: Terrain,
+    color: string,
+    width: number,
+  ): void {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (let z = 0; z < this.size; z++) {
+      for (let x = 0; x < this.size; x++) {
+        if (tileAt(tiles, x, z, this.size) !== type) continue;
+        const cx = (x + 0.5) * PX;
+        const cz = (z + 0.5) * PX;
+        for (const [dx, dz] of [
+          [1, 0],
+          [0, 1],
+        ] as const) {
+          if (tileAt(tiles, x + dx, z + dz, this.size) !== type) continue;
+          ctx.beginPath();
+          ctx.moveTo(cx, cz);
+          ctx.lineTo((x + dx + 0.5) * PX, (z + dz + 0.5) * PX);
+          ctx.stroke();
+        }
       }
+    }
+  }
+
+  private paintRipple(): THREE.CanvasTexture {
+    const canvas = document.createElement("canvas");
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#6ebbd6";
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.strokeStyle = "rgba(255,255,255,0.35)";
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 8; i++) {
+      ctx.beginPath();
+      ctx.ellipse(20 + i * 12, 30 + (i % 3) * 24, 18, 6, 0.2, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(6, 6);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  private waterGeometry(tiles: Terrain[]): THREE.BufferGeometry | null {
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    let v = 0;
+    for (let z = 0; z < this.size; z++) {
+      for (let x = 0; x < this.size; x++) {
+        if (tiles[idx(x, z, this.size)] !== "water") continue;
+        const { x: wx, z: wz } = tileWorldCenter(x, z, this.size);
+        const h = 0.52;
+        positions.push(wx - h, 0, wz - h, wx + h, 0, wz - h, wx + h, 0, wz + h, wx - h, 0, wz + h);
+        uvs.push(0, 0, 1, 0, 1, 1, 0, 1);
+        indices.push(v, v + 2, v + 1, v, v + 3, v + 2);
+        v += 4;
+      }
+    }
+    if (!v) return null;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  private paintCliffBands(geo: THREE.BufferGeometry): void {
+    const pos = geo.getAttribute("position");
+    const color = geo.getAttribute("color");
+    const top = new THREE.Color("#c4a06a");
+    const mid = new THREE.Color("#a67c52");
+    const low = new THREE.Color("#7d5a3c");
+    const c = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      const t = THREE.MathUtils.clamp((y + 2.6) / 5.2, 0, 1);
+      if (t > 0.72) c.copy(top);
+      else if (t > 0.38) c.copy(mid);
+      else c.copy(low);
+      const shade = color.getX(i);
+      color.setXYZ(i, c.r * shade, c.g * shade, c.b * shade);
+    }
+  }
+
+  private buildGrid(): THREE.LineSegments {
+    const pts: number[] = [];
+    const half = this.size / 2;
+    const y = 0.055;
+    for (let i = 0; i <= this.size; i++) {
+      const p = -half + i;
+      pts.push(-half, y, p, half, y, p);
+      pts.push(p, y, -half, p, y, half);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: "#f4fff0",
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false,
     });
+    return new THREE.LineSegments(geo, mat);
+  }
+
+  private clear(): void {
+    while (this.group.children.length) {
+      const child = this.group.children.pop()!;
+      child.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.isMesh || (o as THREE.LineSegments).isLineSegments) {
+          mesh.geometry?.dispose();
+          const mat = mesh.material;
+          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+          else (mat as THREE.Material | undefined)?.dispose();
+        }
+      });
+    }
+    this.groundTex?.dispose();
+    this.waterTex?.dispose();
+    this.ground = null;
+    this.water = null;
+    this.sea = null;
+    this.cliff = null;
+    this.grid = null;
+    this.groundTex = null;
+    this.waterTex = null;
+    this.groundMat = null;
+    this.waterMat = null;
+    this.seaMat = null;
   }
 }

@@ -6,11 +6,11 @@ export const DAY_LENGTH_MS = 10 * 60 * 1000;
 export const AUTOSAVE_MS = 3000;
 
 export const CAMERA = {
-  pitch: 50 * (Math.PI / 180),
+  pitch: 42 * (Math.PI / 180),
   fov: 30,
   distanceMin: 18,
   distanceMax: 48,
-  distanceDefault: 28,
+  distanceDefault: 34,
   followLerp: 0.08,
 };
 
