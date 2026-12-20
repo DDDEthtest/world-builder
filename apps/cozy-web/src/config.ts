@@ -14,15 +14,21 @@ export const CAMERA = {
   followLerp: 0.08,
 };
 
+/** Sampled voxel-language targets. Painted atlas still uses these albedos. */
 export const COLORS = {
-  grassA: "#7bc47f",
-  grassB: "#6db872",
-  path: "#d4b483",
-  sand: "#e8d5a8",
-  water: "#5eb3d4",
-  dirt: "#a67c52",
-  skyDay: "#87ceeb",
+  grassA: "#b5e767",
+  grassB: "#a5df5e",
+  grassFleck: "#86b44e",
+  path: "#e1c68f",
+  sand: "#e5cd98",
+  water: "#7fd8f2",
+  dirt: "#c4a06a",
+  skyDay: "#8eddf7",
   skyNight: "#1a2744",
-  fogDay: "#c8e6f0",
+  fogDay: "#d8fcff",
   fogNight: "#1a2744",
+  sunDay: "#fff6ea",
+  sunNight: "#8aa0d0",
+  hemiSky: "#e7f6ff",
+  hemiGround: "#eef3c8",
 };

@@ -2,8 +2,7 @@ import * as THREE from "three";
 import { COLORS, PLOT_SIZE, TILE } from "../config";
 import { idx } from "../world";
 import type { Terrain } from "../types";
-import { getToonGradient } from "./materials";
-import { paintShade } from "./shade";
+import { lambertMaterial } from "./materials";
 
 const PX = 20;
 
@@ -63,9 +62,9 @@ export class TerrainMesh {
   private grid: THREE.LineSegments | null = null;
   private groundTex: THREE.CanvasTexture | null = null;
   private waterTex: THREE.CanvasTexture | null = null;
-  private groundMat: THREE.MeshToonMaterial | null = null;
-  private waterMat: THREE.MeshToonMaterial | null = null;
-  private seaMat: THREE.MeshToonMaterial | null = null;
+  private groundMat: THREE.MeshLambertMaterial | null = null;
+  private waterMat: THREE.MeshLambertMaterial | null = null;
+  private seaMat: THREE.MeshLambertMaterial | null = null;
   private night = 0;
   private gridVisible = false;
 
@@ -94,10 +93,8 @@ export class TerrainMesh {
     this.clear();
 
     this.groundTex = this.paintGround(tiles);
-    this.groundMat = new THREE.MeshToonMaterial({
-      map: this.groundTex,
-      gradientMap: getToonGradient(),
-    });
+    this.groundMat = lambertMaterial("#ffffff", { map: this.groundTex });
+    this.groundMat.flatShading = false;
     const groundGeo = new THREE.PlaneGeometry(this.size, this.size);
     groundGeo.rotateX(-Math.PI / 2);
     this.ground = new THREE.Mesh(groundGeo, this.groundMat);
@@ -106,14 +103,13 @@ export class TerrainMesh {
     this.group.add(this.ground);
 
     this.waterTex = this.paintRipple();
-    this.waterMat = new THREE.MeshToonMaterial({
+    this.waterMat = lambertMaterial("#ffffff", {
       map: this.waterTex,
-      color: "#ffffff",
       transparent: true,
       opacity: 0.72,
-      gradientMap: getToonGradient(),
       depthWrite: false,
     });
+    this.waterMat.flatShading = false;
     const waterGeo = this.waterGeometry(tiles);
     if (waterGeo) {
       this.water = new THREE.Mesh(waterGeo, this.waterMat);
@@ -123,25 +119,19 @@ export class TerrainMesh {
     }
 
     const cliffGeo = new THREE.BoxGeometry(this.size + 0.9, 5.2, this.size + 0.9, 1, 5, 1);
-    paintShade(cliffGeo, 0.22);
     this.paintCliffBands(cliffGeo);
-    const cliffMat = new THREE.MeshToonMaterial({
-      vertexColors: true,
-      gradientMap: getToonGradient(),
-      color: "#ffffff",
-    });
+    const cliffMat = lambertMaterial("#ffffff", { vertexColors: true });
     this.cliff = new THREE.Mesh(cliffGeo, cliffMat);
     this.cliff.position.y = -2.62;
     this.cliff.castShadow = true;
     this.cliff.receiveShadow = true;
     this.group.add(this.cliff);
 
-    this.seaMat = new THREE.MeshToonMaterial({
-      color: COLORS.water,
+    this.seaMat = lambertMaterial(COLORS.water, {
       transparent: true,
       opacity: 0.92,
-      gradientMap: getToonGradient(),
     });
+    this.seaMat.flatShading = false;
     const seaGeo = new THREE.CircleGeometry(this.size * 0.95, 48);
     seaGeo.rotateX(-Math.PI / 2);
     this.sea = new THREE.Mesh(seaGeo, this.seaMat);
@@ -193,7 +183,8 @@ export class TerrainMesh {
     this.connect(ctx, tiles, "path", COLORS.path, PX * 0.62);
     this.connect(ctx, tiles, "water", "#4aa3c4", PX * 0.5);
 
-    ctx.fillStyle = "rgba(70, 110, 70, 0.18)";
+    const fleck = new THREE.Color(COLORS.grassFleck);
+    ctx.fillStyle = `rgba(${Math.round(fleck.r * 255)}, ${Math.round(fleck.g * 255)}, ${Math.round(fleck.b * 255)}, 0.22)`;
     for (let i = 0; i < this.size * 18; i++) {
       const x = hash2(i, 2.2) * canvas.width;
       const y = hash2(i, 8.4) * canvas.height;
@@ -310,7 +301,7 @@ export class TerrainMesh {
 
   private paintCliffBands(geo: THREE.BufferGeometry): void {
     const pos = geo.getAttribute("position");
-    const color = geo.getAttribute("color");
+    const colors = new Float32Array(pos.count * 3);
     const top = new THREE.Color("#c4a06a");
     const mid = new THREE.Color("#a67c52");
     const low = new THREE.Color("#7d5a3c");
@@ -321,9 +312,11 @@ export class TerrainMesh {
       if (t > 0.72) c.copy(top);
       else if (t > 0.38) c.copy(mid);
       else c.copy(low);
-      const shade = color.getX(i);
-      color.setXYZ(i, c.r * shade, c.g * shade, c.b * shade);
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
     }
+    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   }
 
   private buildGrid(): THREE.LineSegments {

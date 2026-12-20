@@ -1,41 +1,41 @@
 import * as THREE from "three";
 
-let toonGradient: THREE.DataTexture | null = null;
-
-export function getToonGradient(): THREE.DataTexture {
-  if (toonGradient) return toonGradient;
-  const data = new Uint8Array([80, 80, 80, 160, 160, 160, 255, 255, 255]);
-  const tex = new THREE.DataTexture(data, 3, 1, THREE.RedFormat);
-  tex.minFilter = THREE.NearestFilter;
-  tex.magFilter = THREE.NearestFilter;
-  tex.needsUpdate = true;
-  toonGradient = tex;
-  return tex;
-}
-
-export function toonMaterial(
+export function lambertMaterial(
   color: string,
-  opts?: { emissive?: string; emissiveIntensity?: number },
-): THREE.MeshToonMaterial {
-  return new THREE.MeshToonMaterial({
+  opts?: {
+    emissive?: string;
+    emissiveIntensity?: number;
+    vertexColors?: boolean;
+    transparent?: boolean;
+    opacity?: number;
+    depthWrite?: boolean;
+    map?: THREE.Texture | null;
+  },
+): THREE.MeshLambertMaterial {
+  return new THREE.MeshLambertMaterial({
     color: new THREE.Color(color),
-    gradientMap: getToonGradient(),
+    map: opts?.map ?? null,
+    flatShading: true,
+    vertexColors: Boolean(opts?.vertexColors),
     emissive: opts?.emissive ? new THREE.Color(opts.emissive) : new THREE.Color(0x000000),
     emissiveIntensity: opts?.emissiveIntensity ?? 0,
+    transparent: Boolean(opts?.transparent),
+    opacity: opts?.opacity ?? 1,
+    depthWrite: opts?.depthWrite ?? true,
   });
 }
 
-const cache = new Map<string, THREE.MeshToonMaterial>();
+const cache = new Map<string, THREE.MeshLambertMaterial>();
 
-export function cachedToon(
+export function cachedLambert(
   color: string,
   emissive?: string,
   emissiveIntensity = 0,
-): THREE.MeshToonMaterial {
+): THREE.MeshLambertMaterial {
   const key = `${color}|${emissive ?? ""}|${emissiveIntensity}`;
   let m = cache.get(key);
   if (!m) {
-    m = toonMaterial(color, { emissive, emissiveIntensity });
+    m = lambertMaterial(color, { emissive, emissiveIntensity });
     cache.set(key, m);
   }
   return m;

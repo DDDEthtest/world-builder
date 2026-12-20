@@ -46,6 +46,7 @@ export class CozyGame {
   private terrain: TerrainMesh;
   private dressing = new MeadowDressing();
   private grade: SceneGrade;
+  private sun!: THREE.DirectionalLight;
   private avatar: THREE.Group;
   private objectsGroup = new THREE.Group();
   private ghost: THREE.Group | null = null;
@@ -91,8 +92,10 @@ export class CozyGame {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.BasicShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.toneMappingExposure = 1;
 
     this.camera = new THREE.PerspectiveCamera(
       CAMERA.fov,
@@ -101,7 +104,7 @@ export class CozyGame {
       200,
     );
 
-    this.scene.fog = new THREE.Fog(COLORS.fogDay, 42, 95);
+    this.scene.fog = new THREE.Fog(COLORS.fogDay, 78, 150);
     this.applySky(0);
 
     this.setupLights();
@@ -149,25 +152,51 @@ export class CozyGame {
   }
 
   private setupLights(): void {
-    const amb = new THREE.AmbientLight(0xfff2e0, 0.7);
+    const amb = new THREE.AmbientLight(0xfff8f0, 0.50);
     amb.name = "amb";
     this.scene.add(amb);
 
-    const sun = new THREE.DirectionalLight(0xffe0b0, 1.05);
-    sun.position.set(20, 30, 12);
+    const sun = new THREE.DirectionalLight(COLORS.sunDay, 0.66);
+    sun.position.set(18, 32, 14);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.left = -30;
-    sun.shadow.camera.right = 30;
-    sun.shadow.camera.top = 30;
-    sun.shadow.camera.bottom = -30;
-    sun.shadow.bias = -0.0005;
+    sun.shadow.camera.near = 4;
+    sun.shadow.camera.far = 90;
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.025;
+    sun.shadow.radius = 1;
     sun.name = "sun";
+    this.sun = sun;
     this.scene.add(sun);
+    this.scene.add(sun.target);
 
-    const hemi = new THREE.HemisphereLight(0xb8e4f5, 0xc9a66b, 0.35);
+    const hemi = new THREE.HemisphereLight(COLORS.hemiSky, COLORS.hemiGround, 2.52);
     hemi.name = "hemi";
     this.scene.add(hemi);
+    this.fitSunShadow();
+  }
+
+  /** Keep the shadow frustum on the rabbit and sized to the visible ground. */
+  private fitSunShadow(): void {
+    const sun = this.sun;
+    if (!sun) return;
+    const target = this.camTarget;
+    sun.target.position.set(target.x, 0, target.z);
+    sun.position.set(target.x + 18, 32, target.z + 14);
+    sun.target.updateMatrixWorld();
+
+    const halfH = Math.tan(THREE.MathUtils.degToRad(CAMERA.fov * 0.5)) * this.camDistance;
+    const halfW = halfH * this.camera.aspect;
+    const stretch = 1 / Math.sin(CAMERA.pitch);
+    const extent = THREE.MathUtils.clamp(Math.max(halfW, halfH * stretch) + 7, 16, 28);
+    const cam = sun.shadow.camera;
+    cam.left = -extent;
+    cam.right = extent;
+    cam.top = extent;
+    cam.bottom = -extent;
+    cam.near = 4;
+    cam.far = 90;
+    cam.updateProjectionMatrix();
   }
 
   private createPetals(): THREE.Points {
@@ -349,7 +378,8 @@ export class CozyGame {
   }
 
   private screenshot(): void {
-    this.grade.render();
+    if (this.nightAmount > 0.02) this.grade.render();
+    else this.renderer.render(this.scene, this.camera);
     const url = this.canvas.toDataURL("image/png");
     const a = document.createElement("a");
     a.href = url;
@@ -510,7 +540,7 @@ export class CozyGame {
       if (!mesh.isMesh) return;
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const mat of mats) {
-        const colored = mat as THREE.MeshToonMaterial;
+        const colored = mat as THREE.MeshLambertMaterial;
         if (colored.color) colored.color.set(tint);
       }
     });
@@ -654,6 +684,8 @@ export class CozyGame {
     });
     thumbRenderer.setSize(96, 96);
     thumbRenderer.setPixelRatio(1);
+    thumbRenderer.outputColorSpace = THREE.SRGBColorSpace;
+    thumbRenderer.toneMapping = THREE.NoToneMapping;
     const thumbScene = new THREE.Scene();
     thumbScene.add(new THREE.AmbientLight(0xffffff, 0.9));
     const dl = new THREE.DirectionalLight(0xffffff, 0.8);
@@ -713,15 +745,15 @@ export class CozyGame {
     const hemi = this.scene.getObjectByName("hemi") as THREE.HemisphereLight;
     this.scene.fog = new THREE.Fog(
       night ? COLORS.fogNight : COLORS.fogDay,
-      night ? 28 : 42,
-      night ? 72 : 95,
+      night ? 52 : 78,
+      night ? 110 : 150,
     );
     if (sun) {
-      sun.color.set(night ? "#8aa0d0" : "#ffe0b0");
-      sun.intensity = THREE.MathUtils.lerp(1.05, 0.32, amount);
+      sun.color.set(night ? COLORS.sunNight : COLORS.sunDay);
+      sun.intensity = THREE.MathUtils.lerp(0.66, 0.18, amount);
     }
-    if (amb) amb.intensity = THREE.MathUtils.lerp(0.7, 0.32, amount);
-    if (hemi) hemi.intensity = THREE.MathUtils.lerp(0.35, 0.12, amount);
+    if (amb) amb.intensity = THREE.MathUtils.lerp(0.50, 0.18, amount);
+    if (hemi) hemi.intensity = THREE.MathUtils.lerp(2.52, 0.58, amount);
     this.applySky(amount);
     this.terrain.setNight(amount);
     this.grade.setNight(amount);
@@ -754,6 +786,7 @@ export class CozyGame {
     );
     this.camera.position.copy(this.camTarget).add(offset);
     this.camera.lookAt(this.camTarget.x, this.camTarget.y + 0.5, this.camTarget.z);
+    this.fitSunShadow();
   }
 
   private updatePlayer(dt: number): void {
@@ -874,6 +907,7 @@ export class CozyGame {
       saveWorld(this.state);
     }
 
-    this.grade.render();
+    if (this.nightAmount > 0.02) this.grade.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 }
