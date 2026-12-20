@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { cachedToon } from "./materials";
+import { cachedLambert } from "./materials";
 
 /** Procedural chibi rabbit. */
 export function createAvatar(): THREE.Group {
@@ -10,19 +10,19 @@ export function createAvatar(): THREE.Group {
   bodyRoot.name = "bodyRoot";
   g.add(bodyRoot);
 
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 12), cachedToon("#fff5f0"));
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 12), cachedLambert("#fff5f0"));
   body.scale.set(1, 1.15, 0.9);
   body.position.y = 0.38;
   body.castShadow = true;
   bodyRoot.add(body);
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 12), cachedToon("#fff5f0"));
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 12), cachedLambert("#fff5f0"));
   head.position.y = 0.85;
   head.castShadow = true;
   head.name = "head";
   bodyRoot.add(head);
 
-  const earL = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), cachedToon("#fff5f0"));
+  const earL = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), cachedLambert("#fff5f0"));
   earL.scale.set(0.7, 2.4, 0.45);
   earL.position.set(-0.14, 1.28, 0);
   earL.rotation.z = 0.15;
@@ -36,7 +36,7 @@ export function createAvatar(): THREE.Group {
   earR.name = "earR";
   bodyRoot.add(earR);
 
-  const innerL = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), cachedToon("#f2a0c0"));
+  const innerL = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), cachedLambert("#f2a0c0"));
   innerL.scale.set(0.7, 2.1, 0.4);
   innerL.position.set(-0.14, 1.28, 0.03);
   innerL.rotation.z = 0.15;
@@ -47,12 +47,12 @@ export function createAvatar(): THREE.Group {
   innerR.rotation.z = -0.15;
   bodyRoot.add(innerR);
 
-  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.06, 8, 16), cachedToon("#e07070"));
+  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.06, 8, 16), cachedLambert("#e07070"));
   scarf.rotation.x = Math.PI / 2;
   scarf.position.y = 0.62;
   bodyRoot.add(scarf);
 
-  const eyeMat = cachedToon("#3a2a28");
+  const eyeMat = cachedLambert("#3a2a28");
   const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), eyeMat);
   eyeL.position.set(-0.1, 0.88, 0.28);
   eyeL.name = "eyeL";
@@ -71,7 +71,7 @@ export function createAvatar(): THREE.Group {
   blushR.position.x = 0.18;
   bodyRoot.add(blushR);
 
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 8), cachedToon("#f2a0c0"));
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 8), cachedLambert("#f2a0c0"));
   nose.position.set(0, 0.8, 0.3);
   bodyRoot.add(nose);
 

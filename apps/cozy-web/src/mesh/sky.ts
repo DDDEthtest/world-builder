@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { COLORS } from "../config";
 
 export function paintSky(night: number): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
@@ -11,9 +12,9 @@ export function paintSky(night: number): THREE.CanvasTexture {
     g.addColorStop(0.55, "#1c2a4a");
     g.addColorStop(1, "#2a3c5c");
   } else {
-    g.addColorStop(0, "#9fd4ea");
-    g.addColorStop(0.45, "#87ceeb");
-    g.addColorStop(1, "#d7eef4");
+    g.addColorStop(0, COLORS.skyDay);
+    g.addColorStop(0.45, "#89e0f3");
+    g.addColorStop(1, COLORS.fogDay);
   }
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 1024, 512);

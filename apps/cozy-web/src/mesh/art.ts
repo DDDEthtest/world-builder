@@ -1,9 +1,8 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import type { CatalogItem } from "../types";
-import { getToonGradient } from "./materials";
+import { lambertMaterial } from "./materials";
 import { foliageMaterial, type FoliageKind } from "./foliage";
-import { paintShade } from "./shade";
 
 export interface ArtOptions {
   ghost?: boolean;
@@ -11,16 +10,13 @@ export interface ArtOptions {
   nightGlow?: boolean;
 }
 
-function mat(color: string, opts: ArtOptions, glow = false): THREE.MeshToonMaterial {
+function mat(color: string, opts: ArtOptions, glow = false): THREE.MeshLambertMaterial {
   const ghostColor = opts.valid === false ? "#e88a8a" : "#7ddea0";
-  return new THREE.MeshToonMaterial({
-    color: opts.ghost ? ghostColor : color,
-    gradientMap: getToonGradient(),
-    vertexColors: !opts.ghost,
+  return lambertMaterial(opts.ghost ? ghostColor : color, {
     transparent: Boolean(opts.ghost),
     opacity: opts.ghost ? 0.55 : 1,
     depthWrite: !opts.ghost,
-    emissive: glow && opts.nightGlow && !opts.ghost ? "#ffd88a" : "#000000",
+    emissive: glow && opts.nightGlow && !opts.ghost ? "#ffd88a" : undefined,
     emissiveIntensity: glow && opts.nightGlow && !opts.ghost ? 1.15 : 0,
   });
 }
@@ -34,7 +30,6 @@ function add(
   rot?: [number, number, number],
   glow = false,
 ): THREE.Mesh {
-  if (!opts.ghost) paintShade(geo);
   const mesh = new THREE.Mesh(geo, mat(color, opts, glow));
   mesh.position.set(...pos);
   if (rot) mesh.rotation.set(...rot);

@@ -2,8 +2,7 @@ import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import type { CatalogItem, PartDef } from "../types";
 import { buildArt } from "./art";
-import { cachedToon, getToonGradient } from "./materials";
-import { paintShade } from "./shade";
+import { cachedLambert, lambertMaterial } from "./materials";
 
 function partGeometry(part: PartDef): THREE.BufferGeometry {
   const [sx, sy, sz] = part.size;
@@ -37,22 +36,18 @@ function buildFromParts(
     const geo = partGeometry(part);
     let meshMat: THREE.Material;
     if (opts?.ghost) {
-      meshMat = new THREE.MeshToonMaterial({
-        color: opts.valid ? "#7ddea0" : "#e88a8a",
-        gradientMap: getToonGradient(),
+      meshMat = lambertMaterial(opts.valid ? "#7ddea0" : "#e88a8a", {
         transparent: true,
         opacity: 0.55,
         depthWrite: false,
       });
     } else {
-      paintShade(geo);
       const glowOn = Boolean(opts?.nightGlow && (part.glow || def.glowsAtNight));
-      meshMat = cachedToon(
+      meshMat = cachedLambert(
         part.color,
         glowOn ? part.emissive ?? "#ffd88a" : undefined,
         glowOn ? 1.2 : 0,
       ).clone();
-      (meshMat as THREE.MeshToonMaterial).vertexColors = true;
     }
     const mesh = new THREE.Mesh(geo, meshMat);
     mesh.position.set(part.pos[0], part.pos[1], part.pos[2]);
@@ -103,8 +98,8 @@ export function setNightGlow(root: THREE.Object3D, night: boolean): void {
     if (!mesh.isMesh) return;
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     for (const m of mats) {
-      const material = m as THREE.MeshToonMaterial;
-      if (!material.isMeshToonMaterial) continue;
+      const material = m as THREE.MeshLambertMaterial;
+      if (!material.isMeshLambertMaterial) continue;
       if (mesh.userData.glow) {
         material.emissiveIntensity = night ? 1.2 : 0;
         if (night && material.emissive.equals(new THREE.Color(0, 0, 0))) {
@@ -124,7 +119,7 @@ export function disposeObject(root: THREE.Object3D): void {
     if (!raw) return;
     const mats = Array.isArray(raw) ? raw : [raw];
     for (const mat of mats) {
-      const map = (mat as THREE.MeshToonMaterial).map;
+      const map = (mat as THREE.MeshLambertMaterial).map;
       if (map && !map.userData.shared) map.dispose();
       mat.dispose();
     }

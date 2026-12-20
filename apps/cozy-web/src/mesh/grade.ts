@@ -4,6 +4,7 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 
+/** Light night-only cool grade. Day is identity. No vignette, no tone map. */
 const GradeShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
@@ -22,11 +23,8 @@ const GradeShader = {
     varying vec2 vUv;
     void main() {
       vec4 color = texture2D(tDiffuse, vUv);
-      vec3 warm = color.rgb * vec3(1.04, 1.0, 0.95);
-      vec3 cool = color.rgb * vec3(0.78, 0.84, 1.05);
-      color.rgb = mix(warm, cool, night);
-      float vig = smoothstep(0.92, 0.32, length(vUv - 0.5));
-      color.rgb *= mix(0.94, 1.0, vig);
+      vec3 cool = color.rgb * vec3(0.90, 0.93, 1.04);
+      color.rgb = mix(color.rgb, cool, night * 0.55);
       gl_FragColor = color;
     }
   `,
